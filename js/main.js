@@ -1,0 +1,787 @@
+import { input, initInput, pollInput } from './input.js';
+import { buildSprites, SIZE } from './sprites.js';
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+const W = 800; // logical playfield size (16:9), scaled to fit the screen
+const H = 450;
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let scale = 1;
+
+function resize() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  const cssW = Math.floor(W * s);
+  const cssH = Math.floor(H * s);
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+  const dpr = Math.min(devicePixelRatio || 1, 3);
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  scale = canvas.width / W;
+}
+addEventListener('resize', resize);
+resize();
+
+const SPR = buildSprites();
+
+const P_PX = 3; // screen pixels per sprite pixel
+const A_PX = 3;
+const B_PX = 4;
+const PW = SIZE.player.w * P_PX;
+const PH = SIZE.player.h * P_PX;
+const AW = SIZE.alien.w * A_PX;
+const AH = SIZE.alien.h * A_PX;
+const BW = SIZE.boss.w * B_PX;
+const BH = SIZE.boss.h * B_PX;
+
+const SX = 50; // alien grid spacing
+const SY = 38;
+const PY_MIN = H - 100; // player can move up and down inside this band
+const PY_MAX = H - 12 - PH;
+const PLAYER_SPEED = 290;
+const FIRE_COOLDOWN = 0.28;
+const MAX_PLAYER_SHOTS = 3;
+const START_LIVES = 3;
+const MAX_LIVES = 5;
+
+// Levels 1-5: alien waves. Level 6 is the boss.
+const LEVELS = [
+  { rows: 3, cols: 6, speed: 30, fireEvery: 1.7, shotSpeed: 160, maxShots: 2, drop: 12 },
+  { rows: 3, cols: 8, speed: 36, fireEvery: 1.4, shotSpeed: 175, maxShots: 3, drop: 12 },
+  { rows: 4, cols: 8, speed: 42, fireEvery: 1.2, shotSpeed: 190, maxShots: 3, drop: 13 },
+  { rows: 4, cols: 9, speed: 48, fireEvery: 1.0, shotSpeed: 205, maxShots: 4, drop: 14 },
+  { rows: 5, cols: 9, speed: 54, fireEvery: 0.85, shotSpeed: 220, maxShots: 5, drop: 14 },
+];
+const BOSS_LEVEL = LEVELS.length + 1;
+const ROW_TYPES = { 3: [2, 1, 0], 4: [2, 1, 0, 0], 5: [2, 1, 1, 0, 0] };
+const POINTS = [10, 20, 30];
+const BOSS_HP = 60;
+
+const HI_KEY = 'star-siege-hi';
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+// Testing helpers: ?level=6 starts at that level, ?god makes the fighter invincible.
+const params = new URLSearchParams(location.search);
+const START_LEVEL = clamp(parseInt(params.get('level'), 10) || 1, 1, BOSS_LEVEL);
+const GOD_MODE = params.has('god');
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const G = {
+  state: 'title', // title | intro | play | clear | dying | bossdown | gameover | victory
+  level: 1,
+  score: 0,
+  hi: Number(localStorage.getItem(HI_KEY)) || 0,
+  lives: START_LIVES,
+  timer: 0,
+  menuLock: 0, // short delay before a menu accepts "start" (avoids instant restarts)
+  paused: false,
+  banner: '',
+  subBanner: '',
+  time: 0,
+};
+
+let player;
+let aliens = [];
+let form;
+let boss = null;
+let pShots = [];
+let eShots = [];
+let particles = [];
+let alienFireT = 0;
+
+const stars = Array.from({ length: 110 }, () => ({
+  x: Math.random() * W,
+  y: Math.random() * H,
+  v: rand(8, 55),
+  b: rand(0.25, 1),
+}));
+
+function resetPlayer() {
+  player = {
+    x: W / 2 - PW / 2,
+    y: PY_MAX,
+    w: PW,
+    h: PH,
+    cool: 0,
+    inv: 0,
+    dead: 0,
+  };
+}
+
+function newGame() {
+  G.score = 0;
+  G.lives = START_LIVES;
+  G.paused = false;
+  particles = [];
+  startLevel(START_LEVEL);
+}
+
+function startLevel(n) {
+  G.level = n;
+  G.state = 'intro';
+  G.timer = 2.2;
+  pShots = [];
+  eShots = [];
+  aliens = [];
+  boss = null;
+  resetPlayer();
+
+  if (n === BOSS_LEVEL) {
+    G.banner = 'FINAL LEVEL';
+    G.subBanner = 'The Hive Warden approaches';
+    if (G.lives < MAX_LIVES) {
+      G.lives += 1;
+      G.subBanner += '  -  EXTRA LIFE!';
+    }
+    boss = {
+      x: W / 2 - BW / 2,
+      y: 56,
+      w: BW,
+      h: BH,
+      hp: BOSS_HP,
+      vx: 0,
+      tx: W / 2 - BW / 2,
+      retarget: 1,
+      fireT: 1.2,
+      flash: 0,
+      t: 0,
+    };
+    return;
+  }
+
+  const L = LEVELS[n - 1];
+  G.banner = `LEVEL ${n}`;
+  G.subBanner = ['Easy does it', 'They brought friends', 'Getting crowded', 'Faster now', 'The last wave'][n - 1];
+  const types = ROW_TYPES[L.rows];
+  for (let row = 0; row < L.rows; row++) {
+    for (let col = 0; col < L.cols; col++) {
+      const type = types[row];
+      aliens.push({ row, col, type, alive: true });
+    }
+  }
+  const gridW = (L.cols - 1) * SX + AW;
+  form = { x: (W - gridW) / 2, y: 52, dir: 1, anim: 0 };
+  alienFireT = 1.5;
+}
+
+function saveHi() {
+  if (G.score > G.hi) {
+    G.hi = G.score;
+    localStorage.setItem(HI_KEY, String(G.hi));
+  }
+}
+
+function toMenu(state) {
+  saveHi();
+  G.state = state;
+  G.menuLock = 1.2;
+  eShots = [];
+  pShots = [];
+}
+
+const isMenu = () => ['title', 'gameover', 'victory'].includes(G.state);
+
+initInput({
+  isMenu,
+  onStart() {
+    if (isMenu() && G.menuLock <= 0) newGame();
+  },
+  onPause() {
+    if (!isMenu()) G.paused = !G.paused;
+  },
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !isMenu()) G.paused = true;
+});
+
+// ---------------------------------------------------------------------------
+// Effects
+// ---------------------------------------------------------------------------
+function explode(x, y, color, n = 16, speed = 150, life = 0.7) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = rand(speed * 0.25, speed);
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(a) * v,
+      vy: Math.sin(a) * v,
+      life: rand(life * 0.5, life),
+      max: life,
+      color,
+      size: Math.random() < 0.3 ? 3 : 2,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Update
+// ---------------------------------------------------------------------------
+function update(dt) {
+  G.time += dt;
+  for (const s of stars) {
+    s.y += s.v * dt;
+    if (s.y > H) {
+      s.y = 0;
+      s.x = Math.random() * W;
+    }
+  }
+  updateParticles(dt);
+
+  if (isMenu()) {
+    G.menuLock -= dt;
+    return;
+  }
+  if (G.paused) return;
+
+  switch (G.state) {
+    case 'intro':
+      G.timer -= dt;
+      updatePlayer(dt, false);
+      if (G.timer <= 0) G.state = 'play';
+      break;
+    case 'play':
+      updatePlayer(dt, true);
+      updateShots(dt);
+      if (boss) updateBoss(dt);
+      else updateAliens(dt);
+      collide();
+      if (G.state === 'play' && !boss && aliens.every((a) => !a.alive)) levelClear();
+      break;
+    case 'clear':
+      G.timer -= dt;
+      updatePlayer(dt, false);
+      updateShots(dt);
+      if (G.timer <= 0) startLevel(G.level + 1);
+      break;
+    case 'dying':
+      G.timer -= dt;
+      updateShots(dt);
+      if (!boss) updateAliens(dt, false);
+      if (G.timer <= 0) toMenu('gameover');
+      break;
+    case 'bossdown':
+      updateBossDown(dt);
+      updatePlayer(dt, false);
+      updateShots(dt);
+      break;
+    default:
+      break;
+  }
+}
+
+function updateParticles(dt) {
+  for (const p of particles) {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 1 - 1.5 * dt;
+    p.vy *= 1 - 1.5 * dt;
+    p.life -= dt;
+  }
+  particles = particles.filter((p) => p.life > 0);
+}
+
+function updatePlayer(dt, canFire) {
+  if (player.dead > 0) {
+    player.dead -= dt;
+    if (player.dead <= 0) {
+      resetPlayer();
+      player.inv = 2;
+    }
+    return;
+  }
+  player.x = clamp(player.x + input.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
+  player.y = clamp(player.y + input.y * PLAYER_SPEED * 0.7 * dt, PY_MIN, PY_MAX);
+  player.inv = Math.max(0, player.inv - dt);
+  player.cool -= dt;
+
+  if (canFire && input.fire && player.cool <= 0 && pShots.length < MAX_PLAYER_SHOTS) {
+    pShots.push({ x: player.x + PW / 2 - 1.5, y: player.y - 8, w: 3, h: 11, vy: -540 });
+    player.cool = FIRE_COOLDOWN;
+  }
+}
+
+function updateShots(dt) {
+  for (const s of pShots) s.y += s.vy * dt;
+  for (const s of eShots) {
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+  }
+  pShots = pShots.filter((s) => s.y + s.h > 0);
+  eShots = eShots.filter((s) => s.y < H && s.x > -20 && s.x < W + 20);
+}
+
+function alienRect(a) {
+  return { x: form.x + a.col * SX, y: form.y + a.row * SY, w: AW, h: AH };
+}
+
+function updateAliens(dt, canFire = true) {
+  const L = LEVELS[G.level - 1];
+  const alive = aliens.filter((a) => a.alive);
+  if (!alive.length) return;
+
+  // The swarm speeds up as it thins out.
+  const frac = 1 - alive.length / aliens.length;
+  const speed = L.speed * (1 + 1.3 * frac);
+  form.x += form.dir * speed * dt;
+  form.anim += dt * (1.2 + speed / 35);
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const a of alive) {
+    const r = alienRect(a);
+    minX = Math.min(minX, r.x);
+    maxX = Math.max(maxX, r.x + AW);
+    maxY = Math.max(maxY, r.y + AH);
+  }
+  if (form.dir > 0 && maxX > W - 14) {
+    form.x -= maxX - (W - 14);
+    form.dir = -1;
+    form.y += L.drop;
+  } else if (form.dir < 0 && minX < 14) {
+    form.x += 14 - minX;
+    form.dir = 1;
+    form.y += L.drop;
+  }
+
+  if (!canFire) return;
+
+  // Reaching the player's zone means the outpost is overrun.
+  if (maxY >= PY_MIN) {
+    G.lives = 0;
+    killPlayer();
+    return;
+  }
+
+  alienFireT -= dt;
+  if (alienFireT <= 0) {
+    alienFireT = L.fireEvery * rand(0.6, 1.4);
+    if (eShots.length >= L.maxShots || player.dead > 0) return;
+
+    // Only the lowest alien of a column can shoot.
+    const bottom = new Map();
+    for (const a of alive) {
+      const cur = bottom.get(a.col);
+      if (!cur || a.row > cur.row) bottom.set(a.col, a);
+    }
+    const shooters = [...bottom.values()];
+    let shooter;
+    if (Math.random() < 0.4) {
+      const px = player.x + PW / 2;
+      shooter = shooters.reduce((best, a) => {
+        const d = Math.abs(alienRect(a).x + AW / 2 - px);
+        return !best || d < best.d ? { a, d } : best;
+      }, null).a;
+    } else {
+      shooter = shooters[Math.floor(Math.random() * shooters.length)];
+    }
+    const r = alienRect(shooter);
+    eShots.push({ x: r.x + AW / 2 - 2, y: r.y + AH - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig' });
+  }
+}
+
+function updateBoss(dt) {
+  const b = boss;
+  const phase2 = b.hp <= BOSS_HP / 2;
+  b.t += dt;
+  b.flash = Math.max(0, b.flash - dt);
+
+  // Agile movement: pick a new target spot often, sometimes right above the player.
+  b.retarget -= dt;
+  if (b.retarget <= 0) {
+    if (Math.random() < 0.35) b.tx = player.x + PW / 2 - b.w / 2;
+    else b.tx = rand(16, W - 16 - b.w);
+    b.tx = clamp(b.tx, 16, W - 16 - b.w);
+    b.retarget = phase2 ? rand(0.35, 1.0) : rand(0.7, 1.6);
+  }
+  const maxV = phase2 ? 360 : 250;
+  const accel = phase2 ? 1500 : 950;
+  const want = clamp((b.tx - b.x) * 4, -maxV, maxV);
+  b.vx += clamp(want - b.vx, -accel * dt, accel * dt);
+  b.x = clamp(b.x + b.vx * dt, 8, W - 8 - b.w);
+  b.y = 56 + Math.sin(b.t * 1.7) * 10;
+
+  b.fireT -= dt;
+  if (b.fireT <= 0 && player.dead <= 0) {
+    bossAttack(phase2);
+    b.fireT = phase2 ? rand(0.4, 0.7) : rand(0.65, 1.05);
+  }
+}
+
+function bossAttack(phase2) {
+  const b = boss;
+  const cx = b.x + b.w / 2;
+  const by = b.y + b.h - 6;
+  const orb = (x, y, angle, speed) => {
+    eShots.push({
+      x: x - 4,
+      y: y - 4,
+      w: 8,
+      h: 8,
+      vx: Math.sin(angle) * speed,
+      vy: Math.cos(angle) * speed,
+      kind: 'orb',
+    });
+  };
+  const r = Math.random();
+  if (r < 0.4) {
+    // Aimed shot(s)
+    const aim = Math.atan2(player.x + PW / 2 - cx, player.y + PH / 2 - by);
+    if (phase2) {
+      orb(cx, by, aim - 0.12, 270);
+      orb(cx, by, aim + 0.12, 270);
+    } else {
+      orb(cx, by, aim, 250);
+    }
+  } else if (r < 0.75) {
+    // Fan
+    const n = phase2 ? 5 : 3;
+    for (let i = 0; i < n; i++) orb(cx, by, (i - (n - 1) / 2) * 0.24, 210);
+  } else {
+    // Twin cannons, straight down and fast
+    const off = 3.5 * B_PX;
+    orb(b.x + off, by, 0, 310);
+    orb(b.x + b.w - off, by, 0, 310);
+    if (phase2) orb(cx, by, 0, 310);
+  }
+}
+
+function updateBossDown(dt) {
+  G.timer -= dt;
+  if (boss) {
+    boss.flash = Math.max(0, boss.flash - dt);
+    if (Math.random() < dt * 14) {
+      const colors = ['#ffd23c', '#ff9a3c', '#ff4d4d', '#ffffff', '#b04cff'];
+      explode(
+        boss.x + rand(0, boss.w),
+        boss.y + rand(0, boss.h),
+        colors[Math.floor(Math.random() * colors.length)],
+        14,
+        130,
+      );
+      boss.flash = 0.05;
+    }
+    if (G.timer <= 1.2) {
+      const cx = boss.x + boss.w / 2;
+      const cy = boss.y + boss.h / 2;
+      explode(cx, cy, '#ffffff', 50, 320, 1.2);
+      explode(cx, cy, '#ffd23c', 50, 260, 1.4);
+      explode(cx, cy, '#b04cff', 40, 200, 1.6);
+      boss = null;
+    }
+  }
+  if (G.timer <= 0) toMenu('victory');
+}
+
+function hitbox(p) {
+  return { x: p.x + 7, y: p.y + 6, w: p.w - 14, h: p.h - 8 };
+}
+
+function collide() {
+  // Player shots vs aliens / boss
+  for (const s of pShots) {
+    if (boss) {
+      if (boss.hp <= 0) continue;
+      const bb = { x: boss.x + 8, y: boss.y + 8, w: boss.w - 16, h: boss.h - 12 };
+      if (overlap(s, bb)) {
+        s.dead = true;
+        boss.hp -= 1;
+        boss.flash = 0.07;
+        G.score += 10;
+        explode(s.x, s.y, '#ffe66b', 6, 90, 0.35);
+        if (boss.hp <= 0) bossDefeated();
+      }
+      continue;
+    }
+    for (const a of aliens) {
+      if (!a.alive) continue;
+      const r = alienRect(a);
+      if (overlap(s, r)) {
+        a.alive = false;
+        s.dead = true;
+        G.score += POINTS[a.type];
+        explode(r.x + AW / 2, r.y + AH / 2, SPR.alienColors[a.type], 18);
+        break;
+      }
+    }
+  }
+  pShots = pShots.filter((s) => !s.dead);
+
+  if (G.state !== 'play' || player.dead > 0 || player.inv > 0) return;
+  const hb = hitbox(player);
+
+  for (const s of eShots) {
+    if (overlap(s, hb)) {
+      killPlayer();
+      return;
+    }
+  }
+  if (boss && overlap(hb, { x: boss.x + 8, y: boss.y + 8, w: boss.w - 16, h: boss.h - 12 })) {
+    killPlayer();
+    return;
+  }
+  for (const a of aliens) {
+    if (a.alive && overlap(hb, alienRect(a))) {
+      killPlayer();
+      return;
+    }
+  }
+}
+
+function killPlayer() {
+  if (GOD_MODE) return;
+  explode(player.x + PW / 2, player.y + PH / 2, '#8fe3ff', 30, 200, 1);
+  explode(player.x + PW / 2, player.y + PH / 2, '#ffffff', 14, 120, 0.8);
+  G.lives = Math.max(0, G.lives - 1);
+  eShots = [];
+  if (G.lives <= 0) {
+    player.dead = Infinity;
+    G.state = 'dying';
+    G.timer = 2;
+  } else {
+    player.dead = 1.3;
+  }
+}
+
+function levelClear() {
+  const bonus = 100 * G.level;
+  G.score += bonus;
+  G.state = 'clear';
+  G.timer = 2;
+  G.banner = `LEVEL ${G.level} CLEAR`;
+  G.subBanner = `Bonus +${bonus}`;
+  eShots = [];
+}
+
+function bossDefeated() {
+  G.score += 2000;
+  G.state = 'bossdown';
+  G.timer = 3;
+  eShots = [];
+  pShots = [];
+}
+
+// ---------------------------------------------------------------------------
+// Draw
+// ---------------------------------------------------------------------------
+const FONT = 'ui-monospace, "Cascadia Mono", Menlo, Consolas, "Courier New", monospace';
+
+function text(str, x, y, size, color, align = 'center', glow = 0) {
+  ctx.font = `bold ${size}px ${FONT}`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  if (glow) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = glow;
+  }
+  ctx.fillText(str, x, y);
+  ctx.shadowBlur = 0;
+}
+
+function draw() {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+
+  ctx.fillStyle = '#05060f';
+  ctx.fillRect(0, 0, W, H);
+  for (const s of stars) {
+    ctx.fillStyle = `rgba(200, 220, 255, ${s.b})`;
+    const sz = s.v > 40 ? 2 : 1;
+    ctx.fillRect(s.x, s.y, sz, sz);
+  }
+
+  if (G.state === 'title') {
+    drawTitle();
+    drawParticles();
+    return;
+  }
+
+  drawAliens();
+  drawBoss();
+  drawPlayer();
+  drawShots();
+  drawParticles();
+  drawHud();
+  drawOverlay();
+}
+
+function drawAliens() {
+  if (!aliens.length) return;
+  const frame = Math.floor(form.anim) % 2;
+  for (const a of aliens) {
+    if (!a.alive) continue;
+    const r = alienRect(a);
+    ctx.drawImage(SPR.alien[a.type][frame], r.x, r.y, AW, AH);
+  }
+}
+
+function drawBoss() {
+  if (!boss) return;
+  ctx.drawImage(boss.flash > 0 ? SPR.bossFlash : SPR.boss, Math.round(boss.x), Math.round(boss.y), BW, BH);
+
+  if (G.state === 'play' || G.state === 'intro') {
+    // Health bar
+    const bw = 300;
+    const x = W / 2 - bw / 2;
+    const y = 34;
+    const f = Math.max(0, boss.hp) / BOSS_HP;
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(x, y, bw, 7);
+    ctx.fillStyle = f > 0.5 ? '#b04cff' : '#ff4d4d';
+    ctx.fillRect(x, y, bw * f, 7);
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - 0.5, y - 0.5, bw + 1, 8);
+  }
+}
+
+function drawPlayer() {
+  if (player.dead > 0) return;
+  if (player.inv > 0 && Math.floor(player.inv * 12) % 2 === 0) return;
+  // Engine flame
+  const fl = 4 + Math.random() * 5;
+  ctx.fillStyle = '#ffb347';
+  ctx.fillRect(player.x + PW / 2 - 3, player.y + PH - 1, 6, fl);
+  ctx.fillStyle = '#fff3c4';
+  ctx.fillRect(player.x + PW / 2 - 1, player.y + PH - 1, 2, fl * 0.6);
+  ctx.drawImage(SPR.player, Math.round(player.x), Math.round(player.y), PW, PH);
+}
+
+function drawShots() {
+  ctx.shadowBlur = 8;
+  ctx.shadowColor = '#7fd8ff';
+  ctx.fillStyle = '#e8fbff';
+  for (const s of pShots) ctx.fillRect(s.x, s.y, s.w, s.h);
+
+  for (const s of eShots) {
+    if (s.kind === 'orb') {
+      ctx.shadowColor = '#ff5ad8';
+      ctx.fillStyle = '#ffb3f0';
+      ctx.beginPath();
+      ctx.arc(s.x + 4, s.y + 4, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Little zig-zag bolt
+      ctx.shadowColor = '#ffb347';
+      ctx.fillStyle = '#ffd27a';
+      const wig = Math.floor(G.time * 12 + s.x) % 2 ? 1 : -1;
+      ctx.fillRect(s.x + 1 + wig, s.y, 2, 4);
+      ctx.fillRect(s.x + 1 - wig, s.y + 4, 2, 4);
+      ctx.fillRect(s.x + 1 + wig, s.y + 8, 2, 4);
+    }
+  }
+  ctx.shadowBlur = 0;
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHud() {
+  text(`SCORE ${String(G.score).padStart(5, '0')}`, 14, 16, 16, '#ffffff', 'left');
+  text(G.level === BOSS_LEVEL ? 'BOSS' : `LEVEL ${G.level}`, W / 2, 16, 16, '#8fe3ff');
+  text(`HI ${String(Math.max(G.hi, G.score)).padStart(5, '0')}`, W - 14 - (input.touch ? 44 : 0), 16, 16, '#ffe66b', 'right');
+  // Lives as little ships, bottom-left
+  for (let i = 0; i < G.lives; i++) {
+    ctx.drawImage(SPR.player, 12 + i * 24, H - 18, 20, 14);
+  }
+}
+
+function drawOverlay() {
+  const dim = (a) => {
+    ctx.fillStyle = `rgba(5, 6, 15, ${a})`;
+    ctx.fillRect(0, 0, W, H);
+  };
+
+  if (G.paused) {
+    dim(0.6);
+    text('PAUSED', W / 2, H / 2 - 10, 40, '#ffffff', 'center', 12);
+    text(input.touch ? 'Tap II to resume' : 'Press P to resume', W / 2, H / 2 + 30, 16, '#8fe3ff');
+    return;
+  }
+
+  if (G.state === 'intro' || G.state === 'clear') {
+    const color = G.level === BOSS_LEVEL && G.state === 'intro' ? '#ff5ad8' : '#8fe3ff';
+    text(G.banner, W / 2, H / 2 - 14, 40, color, 'center', 16);
+    text(G.subBanner, W / 2, H / 2 + 26, 16, '#ffffff');
+  } else if (G.state === 'dying') {
+    text('YOUR FIGHTER IS DOWN', W / 2, H / 2, 26, '#ff4d4d', 'center', 12);
+  } else if (G.state === 'gameover') {
+    dim(0.55);
+    text('GAME OVER', W / 2, H / 2 - 50, 48, '#ff4d4d', 'center', 18);
+    text(`Score ${G.score}   Best ${G.hi}`, W / 2, H / 2 + 6, 18, '#ffffff');
+    if (G.menuLock <= 0 && Math.floor(G.time * 2) % 2 === 0) {
+      text(input.touch ? 'TAP TO PLAY AGAIN' : 'PRESS ENTER TO PLAY AGAIN', W / 2, H / 2 + 56, 18, '#ffe66b');
+    }
+  } else if (G.state === 'victory') {
+    dim(0.45);
+    text('VICTORY!', W / 2, H / 2 - 60, 52, '#ffe66b', 'center', 20);
+    text('The Hive Warden is gone. The outpost is safe.', W / 2, H / 2 - 8, 16, '#ffffff');
+    text(`Final score ${G.score}   Best ${G.hi}`, W / 2, H / 2 + 22, 18, '#8fe3ff');
+    if (G.menuLock <= 0 && Math.floor(G.time * 2) % 2 === 0) {
+      text(input.touch ? 'TAP TO PLAY AGAIN' : 'PRESS ENTER TO PLAY AGAIN', W / 2, H / 2 + 70, 18, '#ffe66b');
+    }
+  }
+}
+
+function drawTitle() {
+  const bob = Math.sin(G.time * 2) * 4;
+  text('STAR SIEGE', W / 2, 86 + bob, 64, '#8fe3ff', 'center', 22);
+  text('Hold the outpost against the Glorp swarm', W / 2, 140, 16, '#ffffff');
+
+  // Points table
+  const frame = Math.floor(G.time * 2) % 2;
+  for (let t = 2; t >= 0; t--) {
+    const y = 172 + (2 - t) * 36;
+    ctx.drawImage(SPR.alien[t][frame], W / 2 - 90, y, AW, AH);
+    text(`= ${POINTS[t]} pts`, W / 2 - 40, y + AH / 2, 16, SPR.alienColors[t], 'left');
+  }
+  ctx.drawImage(SPR.boss, W / 2 + 90, 184, BW * 0.6, BH * 0.6);
+  text('boss: level 6', W / 2 + 90 + (BW * 0.6) / 2, 236, 13, '#b04cff');
+
+  const controls = input.touch
+    ? 'Left thumb: move   -   Right thumb: fire'
+    : 'Arrow keys: move   -   Space: fire   -   P: pause';
+  text(controls, W / 2, 312, 15, '#9aa4c8');
+
+  if (Math.floor(G.time * 2) % 2 === 0) {
+    text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 360, 22, '#ffe66b', 'center', 10);
+  }
+  if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 400, 15, '#ffe66b');
+  if (input.touch && !document.documentElement.requestFullscreen) {
+    text('Tip: "Add to Home Screen" plays it fullscreen', W / 2, 428, 13, '#6c7598');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+resetPlayer();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(1 / 30, (now - last) / 1000);
+  last = now;
+  pollInput();
+  // On phones the game waits while the screen is held upright.
+  const portrait = input.touch && innerHeight > innerWidth;
+  if (!portrait) update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
