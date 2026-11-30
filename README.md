@@ -1,0 +1,13 @@
+# Star Siege
+
+A small original fixed-shooter for the browser: five waves of Glorp aliens, then a boss fight.
+
+Play: https://skitkod-ab.github.io/space-invaders-page/
+
+- Desktop: arrow keys move, Space fires, P pauses.
+- Phone (landscape): left thumb is a floating joystick, right thumb fires (hold for auto-fire).
+
+Plain HTML + JavaScript modules, no build step. To run locally: `python3 -m http.server` and open
+http://localhost:8000.
+
+Testing helpers: `?level=6` starts at that level, `?god` makes the fighter invincible.

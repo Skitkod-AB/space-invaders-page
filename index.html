@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#05060f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Star Siege">
+  <title>Star Siege</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- Touch controls, shown only on touch devices (body.touch) -->
+  <div id="controls">
+    <div id="stick-zone"><div id="stick-base"><div id="stick-knob"></div></div></div>
+    <div id="fire-zone"><div id="fire-btn">FIRE</div></div>
+    <button id="pause-btn" aria-label="Pause">II</button>
+  </div>
+
+  <div id="rotate">
+    <div class="rotate-icon">&#x21bb;</div>
+    <p>Turn your phone sideways to play</p>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
