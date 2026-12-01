@@ -39,5 +39,11 @@
   chain of fire balls, trembling, then big blast + shock ring; mild white screen flash + shake on the fatal
   hit and at the end; victory screen at ~7.2s. Fire balls are placed on opaque sprite pixels (shapePoint).
 
+- Aliens (2026-12-01, user's design): green = 1 hit, yellow = 2, purple = 3. A hit cracks off the outer
+  shell (shard debris) and the Glorp drops one type (purple -> yellow -> green -> dead); points per layer
+  10/20/30. Tougher types are drawn bigger (x1, x1.12, x1.24). Rows per level are in LEVELS[].types.
+  Bigger drop steps (16-20) and slightly faster sideways speed. Fighter can move in the whole bottom half.
+  A Glorp touching the ground = instant game over ("THE GLORPS HAVE LANDED"); ramming kills the Glorp too.
+
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
