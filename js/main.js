@@ -74,11 +74,11 @@ const MAX_LIVES = 5;
 const ITEM_R = 10;
 const ITEM_FALL = 75; // px per second
 const ALIEN_DROP_CHANCE = 0.12;
-const ALIEN_DROPS = { shot: 0.52, shield: 0.4, life: 0.08 };
-const BOSS_DROP_CHANCE = 0.2; // per hit: about 12 items over the whole fight
-const BOSS_DROPS = { shot: 0.5, shield: 0.48, life: 0.02 };
+const ALIEN_DROPS = { shot: 0.54, shield: 0.42, life: 0.04 };
+const BOSS_DROP_CHANCE = 0.1; // per hit: about 6 items over the whole fight
+const BOSS_DROPS = { shot: 0.5, shield: 0.49, life: 0.01 };
 const SHIELD_R = 27;
-const SHIELD_POP = 0.65; // seconds the shield takes to ripple away when it is hit
+const SHIELD_POP = 0.8; // seconds the shield takes to tear apart when it is hit
 
 // Levels 1-5: alien waves. Level 6 is the boss.
 const LEVELS = [
@@ -868,8 +868,8 @@ function popShield(hx, hy) {
   G.shield = false;
   player.grace = 0.35;
   shieldPop = { t: 0, hx: cx + (hx - cx) * k - player.x, hy: cy + (hy - cy) * k - player.y };
-  explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#bfe6ff', 12, 120, 0.45);
-  shake(2);
+  explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#bfe6ff', 16, 150, 0.5);
+  shake(3);
 }
 
 // A Glorp touched the ground: game over straight away.
@@ -1114,97 +1114,106 @@ function drawPlayer() {
   if (shieldPop) drawShieldPop();
 }
 
-// A faint energy field: a soft glow towards the edge, a barely visible rim and a loose,
-// uneven ring of motes that drifts round it.
-// The motes come in a few clumps with gaps between them, so the ring never looks even.
-const SHIELD_MOTES = [];
-for (let c = 0; c < 4; c++) {
-  const centre = (c / 4) * Math.PI * 2 + rand(-0.5, 0.5);
-  const n = 3 + Math.floor(Math.random() * 6);
-  for (let i = 0; i < n; i++) {
-    SHIELD_MOTES.push({
-      a: centre + rand(-0.45, 0.45), // angle around the field
-      d: rand(-4.5, 0.5), // distance in from the rim
-      s: rand(0.7, 1.6), // size
-      b: rand(0.25, 0.7), // brightness
-      tw: rand(2, 6), // twinkle speed
-      ph: Math.random() * 6.3,
-    });
-  }
-}
+// The shield is invisible most of the time. Every SHIELD_CYCLE seconds a flicker of
+// lightning-like sine waves washes along one side of it (a different side each time),
+// glows up and fades out again.
+const SHIELD_CYCLE = 1.7;
+const SHIELD_SHOW = 0.75; // part of each cycle the waves are visible
+const hash = (n) => {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+};
 
-function shieldBubble(cx, cy, r, alpha) {
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = alpha;
-  const g = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r);
-  g.addColorStop(0, 'rgba(80, 170, 255, 0)');
-  g.addColorStop(0.75, 'rgba(80, 170, 255, 0.05)');
-  g.addColorStop(0.95, 'rgba(120, 200, 255, 0.14)');
-  g.addColorStop(1, 'rgba(120, 200, 255, 0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
-  // Rim, barely there
-  ctx.strokeStyle = 'rgba(170, 225, 255, 0.13)';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2);
-  ctx.stroke();
-  // Drifting motes, same turning speed the field has always had
-  const turn = G.time * 1.6;
-  for (const m of SHIELD_MOTES) {
-    const a = m.a + turn;
-    const rr = r - 2 + m.d;
-    const tw = 0.55 + 0.45 * Math.sin(G.time * m.tw + m.ph);
-    ctx.fillStyle = `rgba(200, 238, 255, ${m.b * tw})`;
-    ctx.beginPath();
-    ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, m.s, 0, Math.PI * 2);
-    ctx.fill();
+// One wavy line along the circle from angle a0 to a1. `alphaAt(s)` (s = 0..1 along
+// the arc) sets the brightness of each piece; `wob` adds random jitter (for the rip).
+function waveLine(cx, cy, r, a0, a1, amp, k, phase, alphaAt, width, color, wob = 0, gaps = 0) {
+  const n = Math.max(6, Math.ceil(Math.abs(a1 - a0) / 0.035));
+  let px = 0;
+  let py = 0;
+  ctx.lineWidth = width;
+  ctx.strokeStyle = color;
+  for (let i = 0; i <= n; i++) {
+    const s = i / n;
+    const a = a0 + (a1 - a0) * s;
+    const rr = r + amp * Math.sin(k * a + phase) + (wob ? rand(-wob, wob) : 0);
+    const x = cx + Math.cos(a) * rr;
+    const y = cy + Math.sin(a) * rr;
+    if (i > 0 && !(gaps && Math.random() < gaps)) {
+      const al = alphaAt(s);
+      if (al > 0.01) {
+        ctx.globalAlpha = Math.min(1, al);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
+    }
+    px = x;
+    py = y;
   }
-  ctx.restore();
 }
 
 function drawShield() {
   const [cx, cy] = shieldCenter();
-  const pulse = 1 + Math.sin(G.time * 4) * 0.025;
-  shieldBubble(cx, cy, SHIELD_R * pulse, 0.9 + Math.sin(G.time * 7) * 0.1);
+  const cycle = Math.floor(G.time / SHIELD_CYCLE);
+  const u = (G.time / SHIELD_CYCLE - cycle) / SHIELD_SHOW;
+  if (u >= 1) return; // the invisible part of the pulse
+  const vis = Math.sin(Math.PI * u) ** 2;
+  const side = hash(cycle) * Math.PI * 2 + u * 0.7; // drifts a little while it shows
+  const span = 0.9 + hash(cycle + 0.5) * 0.6;
+  const a0 = side - span;
+  const a1 = side + span;
+  const env = (s) => Math.sin(Math.PI * s) ** 1.6 * vis;
+  const t = G.time;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  // Soft glow underneath, then two thin crossing waves on top
+  ctx.lineCap = 'butt';
+  waveLine(cx, cy, SHIELD_R, a0, a1, 1.6, 9, t * 7, (s) => env(s) * 0.25, 3, '#3fa8ff');
+  ctx.lineCap = 'round';
+  waveLine(cx, cy, SHIELD_R, a0, a1, 2.2, 14, t * 11, (s) => env(s) * 0.9, 1, '#bfeaff');
+  waveLine(cx, cy, SHIELD_R, a0, a1, 1.3, 23, -t * 15, (s) => env(s) * 0.6, 0.8, '#ffffff');
+  ctx.restore();
 }
 
-// Ripples run out from the impact point across the bubble while it swells and fades.
+// Hit: the waves tear right round the circle from the impact point, flicker violently,
+// swell outwards and fall apart.
 function drawShieldPop() {
   const [cx, cy] = shieldCenter();
   const p = shieldPop.t / SHIELD_POP;
-  const r = SHIELD_R * (1 + 0.18 * p);
   const hx = player.x + shieldPop.hx;
   const hy = player.y + shieldPop.hy;
-  shieldBubble(cx, cy, r, (1 - p) * (1 - p) * 0.9);
+  const ha = Math.atan2(hy - cy, hx - cx);
+  const spread = Math.PI * Math.min(1, p * 4); // how far round the tear has run
+  const r = SHIELD_R * (1 + 0.3 * p);
+  const fade = (1 - p) ** 1.2;
+  const flicker = () => (Math.random() < 0.4 ? 1 : 0.35);
+  const t = G.time;
   ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.clip();
   ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 4; i++) {
-    const q = p * 1.5 - i * 0.16;
-    if (q <= 0 || q >= 1) continue;
-    ctx.globalAlpha = (1 - q) * 0.9;
-    ctx.strokeStyle = i === 0 ? '#ffffff' : '#9fdcff';
-    ctx.lineWidth = 3 * (1 - q) + 0.8;
-    ctx.beginPath();
-    ctx.arc(hx, hy, q * SHIELD_R * 2.1, 0, Math.PI * 2);
-    ctx.stroke();
+  ctx.lineCap = 'round';
+  for (const dir of [1, -1]) {
+    const a1 = ha + dir * spread;
+    // brighter near the impact point, and where the tear front is
+    const env = (s) => (1 - 0.5 * s) * fade * flicker();
+    const amp = 1.5 + 3 * (1 - p);
+    ctx.lineCap = 'butt';
+    waveLine(cx, cy, r, ha, a1, amp, 8, t * 25, (s) => env(s) * 0.3, 3, '#3fa8ff', 1 * (1 - p), p * 0.7);
+    ctx.lineCap = 'round';
+    waveLine(cx, cy, r, ha, a1, amp * 1.2, 13, -t * 31, env, 1.2, '#e8f8ff', 1.5 * (1 - p), p * 0.8);
+    waveLine(cx, cy, r, ha, a1, amp * 0.7, 21, t * 40, (s) => env(s) * 0.6, 0.8, '#ffffff', 1.2 * (1 - p), p * 0.85);
   }
   // Bright splash where the shot landed
   const fl = Math.max(0, 1 - p * 3);
   if (fl > 0) {
-    const g = ctx.createRadialGradient(hx, hy, 0, hx, hy, 12);
+    const g = ctx.createRadialGradient(hx, hy, 0, hx, hy, 14);
     g.addColorStop(0, `rgba(255, 255, 255, ${fl})`);
     g.addColorStop(1, 'rgba(120, 200, 255, 0)');
     ctx.globalAlpha = 1;
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(hx, hy, 12, 0, Math.PI * 2);
+    ctx.arc(hx, hy, 14, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();

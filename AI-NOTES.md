@@ -54,11 +54,12 @@
   imports (all imports must get the same suffix), and `sw.js` (service worker) re-checks index.html on
   every navigation with `cache: 'no-cache'`. Registered only on https.
 - Bonus items (2026-12-01, user's design): a Glorp drops one with 12% chance when it dies; each
-  non-fatal boss hit drops one with 20% chance (about 12 per fight; user first said every hit, then
-  clarified "a chance on each hit"). Kinds and weights
-  (Glorp / boss): shot slot +1 up to 8 (52% / 50%), shield (40% / 48%), extra life (8% / 2%, max 5 lives).
-  Extra pickups at the cap give points. The shield is a faint field (barely visible rim, no highlight, user's wish) with an
-  uneven ring of faint motes turning around it; it stops one enemy
+  non-fatal boss hit drops one with 10% chance (about 6 per fight; user first said every hit, then
+  "a chance on each hit", then "less often"). Kinds and weights
+  (Glorp / boss): shot slot +1 up to 8 (54% / 50%), shield (42% / 49%), extra life (4% / 1%, max 5 lives; halved on user's request).
+  Extra pickups at the cap give points. The shield is invisible except for a pulse every 1.7s: lightning-like sine waves wash
+  along one side of the circle (random side each pulse) and fade (user rejected bubble/rim/motes looks).
+  On a hit the waves tear round the whole circle from the impact point, flicker and fall apart (0.8s). It stops one enemy
   projectile (not collisions), then ripples away from the impact point (0.35s grace after).
   My choice (not the user's): losing a fighter costs the shield and 2 shot slots (min 2). Shot slots
   carry over between levels. 8 slots fit the 0.12s cooldown, so no fire-rate change was needed.
