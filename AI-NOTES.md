@@ -88,8 +88,13 @@
   beam that destroys all Glorps (all layers, full points) and enemy shots it touches, 20 boss damage (a
   third), then it narrows and leaves glowing spirals that run and fade. Online: beam state in snapshots,
   spirals as an fx event.
-- Glorp animation (2026-12-01): 12 vector frames (travelling wave down tapered tentacles, body squash);
-  one cycle = 3 units of form.anim.
+- Glorp animation (2026-12-01): 24 vector frames (travelling wave down tapered tentacles, body squash).
+  form.anim counts swim strokes and runs all the time (also intro and pause, user's request) at
+  0.55 + speed/110 strokes/s; each Glorp is out of step by its row/col. Canvas shadowBlur removed from
+  shots and HUD pips (slow on phones; user saw stutter with many Glorps).
+- Sound (2026-12-01, user chose option 1 of 3): all effects synthesized with Web Audio in `js/sound.js`
+  (no files), started on the first key/tap; M key or the speaker button mutes (remembered). Sounds go
+  through the fx event channel (`sfx()`), so the online guest hears them too. No music yet.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).

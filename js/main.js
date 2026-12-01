@@ -3,6 +3,7 @@ import { buildSprites, SIZE } from './sprites.js';
 import { buildVectorSprites } from './sprites-vector.js';
 import { VERSION } from './version.js';
 import { connect } from './net.js';
+import { initSound, play, toggleMute, isMuted } from './sound.js';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -258,6 +259,7 @@ function startLevel(n) {
     if (!p.out) placePlayer(p);
   }
 
+  sfx(n === BOSS_LEVEL ? 'bossIntro' : 'levelStart');
   if (n === BOSS_LEVEL) {
     G.banner = 'FINAL LEVEL';
     G.subBanner = 'The Hive Warden approaches';
@@ -294,7 +296,7 @@ function startLevel(n) {
     }
   }
   const gridW = (L.cols - 1) * SX + AW;
-  form = { x: (W - gridW) / 2, y: 52, dir: 1, anim: 0, turn: null };
+  form = { x: (W - gridW) / 2, y: 52, dir: 1, anim: 0, turn: null, rate: 0.55 + L.speed / 110 };
   alienFireT = 1.5;
 }
 
@@ -310,6 +312,8 @@ function saveHi() {
 function toMenu(state) {
   saveHi();
   G.state = state;
+  if (state === 'gameover') sfx('gameOver');
+  if (state === 'victory') sfx('victory');
   G.menuLock = 1.2;
   eShots = [];
   pShots = [];
@@ -335,6 +339,25 @@ initInput({
     if (NET?.role === 'guest') NET.session.send({ k: 'pause' }, true);
     else G.paused = !G.paused;
   },
+});
+
+initSound();
+const muteBtn = document.getElementById('mute-btn');
+function syncMuteButton() {
+  if (muteBtn) muteBtn.textContent = isMuted() ? '\u{1F507}' : '\u{1F50A}';
+}
+syncMuteButton();
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && e.target?.tagName !== 'INPUT' && !e.repeat) {
+    toggleMute();
+    syncMuteButton();
+  }
+});
+muteBtn?.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  toggleMute();
+  syncMuteButton();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -632,7 +655,7 @@ function applySnapshot(s0, s1, a) {
     const f0 = s0.f && s0.g[1] === G.level ? s0.f : s1.f;
     form.x = L(f0[0], s1.f[0]);
     form.y = L(f0[1], s1.f[1]);
-    form.anim = s1.f[2];
+    form.anim = s1.f[2] >= f0[2] ? L(f0[2], s1.f[2]) : s1.f[2];
   }
 
   if (s1.b) {
@@ -799,6 +822,8 @@ function update(dt) {
   }
   updateParticles(dt);
   if (!G.paused) updateEffects(dt);
+  // The Glorps keep swimming all the time, also during the level intro and the pause.
+  if (form && aliens.length) form.anim += dt * (form.rate || 0.85);
 
   if (isMenu()) {
     G.menuLock -= dt;
@@ -871,6 +896,7 @@ function updatePlayer(p, dt, canFire) {
     if (p.boomT <= 0) {
       const [bx, by] = shapePoint(SPR.player, p.x, p.y, PW, PH);
       addBlast(bx, by, rand(11, 17));
+      if (Math.random() < 0.4) sfx('blast');
       p.boomT = rand(0.05, 0.09);
     }
     if (p.boom <= 0) {
@@ -883,6 +909,7 @@ function updatePlayer(p, dt, canFire) {
       explode(cx, cy, '#ffb347', 18, 160, 0.9);
       explode(cx, cy, '#ffffff', 14, 120, 0.8);
       shake(5);
+      sfx('bigBoom');
     }
   }
   if (p.dead > 0) {
@@ -914,6 +941,7 @@ function updatePlayer(p, dt, canFire) {
   if (canFire && p.in.beam && p.beams > 0 && !p.beamFx) {
     p.beams -= 1;
     p.beamFx = { t: 0, x: p.x + PW / 2 };
+    sfx('beamCharge');
     return;
   }
   const inFlight = pShots.filter((s) => s.owner === p.idx).length;
@@ -921,6 +949,7 @@ function updatePlayer(p, dt, canFire) {
     const tipX = p.x + WING_TIPS[p.wing];
     pShots.push({ x: tipX - 1.5, y: p.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED, owner: p.idx, id: nextId++ });
     addMuzzle(p.idx, WING_TIPS[p.wing], WING_TOP - 1, 10, PLAYER_COLORS[p.idx]);
+    sfx('shot', p.idx);
     p.glint = 0.09;
     p.wing = 1 - p.wing;
     p.cool = FIRE_COOLDOWN;
@@ -944,6 +973,7 @@ function updateBeam(p, dt) {
     // Kaboom: the beam opens up to full width
     G.screenFlash = Math.max(G.screenFlash, 0.22);
     shake(9);
+    sfx('beamFire');
     for (let y = p.y - 10; y > 0; y -= 34) addBlast(b.x + rand(-10, 10), y, rand(14, 24), rand(0, 0.15));
     explode(b.x, p.y - 4, color, 20, 200, 0.6);
     if (boss && boss.hp > 0 && overlap(beamRect(p), bossBox())) {
@@ -977,7 +1007,10 @@ function updateBeam(p, dt) {
     eShots = eShots.filter((s) => !s.dead);
     return;
   }
-  if (t0 < BEAM_CHARGE + BEAM_HOLD) spiralBurst(b.x, 0, p.y, color); // the beam dissolves
+  if (t0 < BEAM_CHARGE + BEAM_HOLD) {
+    spiralBurst(b.x, 0, p.y, color); // the beam dissolves
+    sfx('shimmer');
+  }
   if (b.t >= BEAM_CHARGE + BEAM_HOLD + BEAM_FADE) p.beamFx = null;
 }
 
@@ -1023,7 +1056,7 @@ function updateAliens(dt, canFire = true) {
   } else {
     form.x += form.dir * speed * dt;
   }
-  form.anim += dt * (1.2 + speed / 35);
+  form.rate = 0.55 + speed / 110; // swimming strokes per second, faster as the swarm speeds up
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -1081,6 +1114,7 @@ function updateAliens(dt, canFire = true) {
     }
     const r = alienRect(shooter);
     eShots.push({ x: r.x + r.w / 2 - 2, y: r.y + r.h - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig', id: nextId++ });
+    sfx('zap');
   }
 }
 
@@ -1136,6 +1170,7 @@ function bossAttack(phase2) {
     });
   };
   b.glint = 0.13;
+  sfx('orb');
   const r = Math.random();
   if (r < 0.4) {
     // Aimed shot(s)
@@ -1176,6 +1211,7 @@ function updateBossDown(dt) {
     if (boss.boomT <= 0) {
       const [bx, by] = shapePoint(SPR.boss, boss.x, boss.y, BW, BH);
       addBlast(bx, by, rand(16, 30));
+      sfx('blast');
       if (Math.random() < 0.4) {
         const [bx2, by2] = shapePoint(SPR.boss, boss.x, boss.y, BW, BH);
         addBlast(bx2, by2, rand(12, 22), 0.06);
@@ -1195,6 +1231,7 @@ function updateBossDown(dt) {
       const cy = boss.y + boss.h / 2;
       G.screenFlash = Math.max(G.screenFlash, 0.28);
       shake(11);
+      sfx('hugeBoom');
       addShockRing(cx, cy, 220);
       addBlast(cx, cy, 80);
       for (let i = 0; i < 14; i++) {
@@ -1229,6 +1266,7 @@ function collide() {
         boss.flash = 0.07;
         shooter.score += 10;
         explode(s.x, s.y, '#ffe66b', 6, 90, 0.35);
+        sfx('bossHit');
         if (boss.hp <= 0) bossDefeated();
         else if (Math.random() < BOSS_DROP_CHANCE) dropItem(s.x + s.w / 2, s.y, BOSS_DROPS);
       }
@@ -1274,6 +1312,7 @@ function collide() {
         // Ramming: the Glorp dies too, whatever shell it had left.
         a.alive = false;
         explode(r.x + r.w / 2, r.y + r.h / 2, SPR.alienColors[a.type], 22);
+        sfx('pop');
         killPlayer(p);
         break;
       }
@@ -1316,11 +1355,13 @@ function hitAlien(a, r, shooter) {
     // The outer shell cracks off in big shards; a smaller Glorp is left inside.
     explode(cx, cy, color, 12, 110, 0.5);
     shellShards(cx, cy, r.w, r.h, color);
+    sfx('crack');
     a.type -= 1;
     a.hit = 0.1;
   } else {
     a.alive = false;
     explode(cx, cy, color, 18);
+    sfx('pop');
     if (Math.random() < ALIEN_DROP_CHANCE) dropItem(cx, cy, ALIEN_DROPS);
   }
 }
@@ -1407,11 +1448,18 @@ function spiralBurst(x, y0, y1, color) {
   }
 }
 
-const FX = { x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt, w: spiralBurst };
+// Sounds go through the same channel as effects, so the online guest hears them too.
+function sfx(name, arg = 0) {
+  emit('a', [name, arg]);
+  play(name, arg);
+}
+
+const FX = { x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt, w: spiralBurst, a: play };
 
 function collect(p, it) {
   const color = ITEM_COLORS[it.kind];
   explode(it.x, it.y, color, 10, 90, 0.4);
+  sfx('pickup', it.kind);
   if (it.kind === 'shot') {
     if (p.slots < MAX_SHOT_SLOTS) {
       p.slots += 1;
@@ -1474,6 +1522,7 @@ function popShield(p, hx, hy) {
   p.shieldPop = { t: 0, hx: cx + (hx - cx) * k - p.x, hy: cy + (hy - cy) * k - p.y };
   explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#bfe6ff', 16, 150, 0.5);
   shake(3);
+  sfx('shieldBreak');
 }
 
 // A Glorp touched the ground: game over straight away.
@@ -1481,6 +1530,7 @@ function overrun() {
   if (GOD_MODE) return;
   G.overrun = true;
   G.lives = 0;
+  sfx('playerBoom');
   for (const p of players) {
     if (p.dead <= 0) {
       p.boom = PLAYER_BOOM;
@@ -1502,6 +1552,7 @@ function killPlayer(p) {
   p.boomT = 0;
   addBlast(p.x + PW / 2, p.y + PH / 2, 18);
   shake(3);
+  sfx('playerBoom');
   G.lives = Math.max(0, G.lives - 1);
   // Losing the fighter costs the shield and two of the bonus shot slots.
   p.shield = false;
@@ -1526,6 +1577,7 @@ function levelClear() {
   for (const p of players) p.score += bonus;
   G.state = 'clear';
   G.timer = 2;
+  sfx('clear');
   G.banner = `LEVEL ${G.level} CLEAR`;
   G.subBanner = `Bonus +${bonus}`;
   eShots = [];
@@ -1540,6 +1592,7 @@ function bossDefeated() {
   // Mild white flash and a shake: something big just happened.
   G.screenFlash = 0.25;
   shake(7);
+  sfx('bigBoom');
   boss.glint = 0;
   addBlast(boss.x + boss.w / 2, boss.y + boss.h / 2, 30);
 }
@@ -1669,12 +1722,13 @@ function drawLights() {
 
 function drawAliens() {
   if (!aliens.length) return;
-  // One swimming cycle lasts 3 units of form.anim, whatever the number of frames.
+  // form.anim counts swimming strokes; each Glorp is a little out of step with the others.
   const frames = SPR.alien[0].length;
-  const frame = Math.floor(((form.anim % 3) / 3) * frames) % frames;
+  const base = form.anim * frames;
   for (const a of aliens) {
     if (!a.alive) continue;
     const r = alienRect(a);
+    const frame = Math.floor(base + ((a.col * 5 + a.row * 3) * frames) / 24) % frames;
     const img = SPR.alien[a.type][frame];
     ctx.drawImage(img, r.x, r.y, r.w, r.h);
     if (a.hit > 0) drawGlint(img, r.x, r.y, r.w, r.h, (a.hit / 0.1) * 0.8);
@@ -2049,24 +2103,30 @@ function drawPopups() {
   ctx.globalAlpha = 1;
 }
 
+// Glows are drawn as a wider faint shape behind each shot: much cheaper than canvas
+// shadows, which are slow on phones.
 function drawShots() {
-  ctx.shadowBlur = 8;
   for (const s of pShots) {
-    ctx.shadowColor = s.owner ? '#ffb347' : '#7fd8ff';
+    ctx.fillStyle = s.owner ? 'rgba(255, 179, 71, 0.28)' : 'rgba(127, 216, 255, 0.28)';
+    ctx.fillRect(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
     ctx.fillStyle = s.owner ? '#fff1dc' : '#e8fbff';
     ctx.fillRect(s.x, s.y, s.w, s.h);
   }
 
   for (const s of eShots) {
     if (s.kind === 'orb') {
-      ctx.shadowColor = '#ff5ad8';
+      ctx.fillStyle = 'rgba(255, 90, 216, 0.3)';
+      ctx.beginPath();
+      ctx.arc(s.x + 4, s.y + 4, 7, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#ffb3f0';
       ctx.beginPath();
       ctx.arc(s.x + 4, s.y + 4, 4, 0, Math.PI * 2);
       ctx.fill();
     } else {
       // Little zig-zag bolt
-      ctx.shadowColor = '#ffb347';
+      ctx.fillStyle = 'rgba(255, 179, 71, 0.25)';
+      ctx.fillRect(s.x - 1, s.y - 1, 6, 14);
       ctx.fillStyle = '#ffd27a';
       const wig = Math.floor(G.time * 12 + s.x) % 2 ? 1 : -1;
       ctx.fillRect(s.x + 1 + wig, s.y, 2, 4);
@@ -2074,7 +2134,6 @@ function drawShots() {
       ctx.fillRect(s.x + 1 + wig, s.y + 8, 2, 4);
     }
   }
-  ctx.shadowBlur = 0;
 }
 
 function drawParticles() {
@@ -2089,7 +2148,7 @@ function drawParticles() {
 const pad5 = (n) => String(n).padStart(5, '0');
 
 function drawHud() {
-  const top = input.touch ? 44 : 0; // room for the pause button
+  const top = input.touch ? 88 : 44; // room for the mute (and pause) buttons
   text(G.level === BOSS_LEVEL ? 'BOSS' : `LEVEL ${G.level}`, W / 2, 16, 16, '#8fe3ff');
   if (G.coop) {
     // Each player's score on their own side, in their fighter's colour
@@ -2130,13 +2189,14 @@ function drawSlots(p, edge, side) {
   const glow = PLAYER_COLORS[p.idx];
   for (let i = 0; i < p.slots; i++) {
     const ready = i < p.slots - inFlight;
-    ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
     if (ready) {
-      ctx.shadowColor = glow;
-      ctx.shadowBlur = 6;
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = glow;
+      ctx.fillRect(x0 + i * 10 - 2, H - 22, 8, 18);
+      ctx.globalAlpha = 1;
     }
+    ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
     ctx.fillRect(x0 + i * 10, H - 20, 4, 14);
-    ctx.shadowBlur = 0;
   }
 }
 
@@ -2204,7 +2264,7 @@ function drawTitle() {
 
   // Points table
   const frames = SPR.alien[0].length;
-  const frame = Math.floor(((G.time % 1) / 1) * frames) % frames;
+  const frame = Math.floor(G.time * 0.9 * frames) % frames;
   for (let t = 2; t >= 0; t--) {
     const y = 172 + (2 - t) * 38;
     const k = ALIEN_SCALE[t];

@@ -124,7 +124,7 @@ function drawPlayer(g, w, h, pal = PLAYER_PALETTES[0]) {
 // ---------------------------------------------------------------------------
 // `phase` (0..1) is the point in the swimming cycle: a wave runs down each tentacle,
 // each one a little out of step with its neighbours, and the skirt breathes along.
-const GLORP_FRAMES = 12;
+const GLORP_FRAMES = 24;
 
 function drawGlorp(g, w, h, color, phase) {
   const cx = w / 2;

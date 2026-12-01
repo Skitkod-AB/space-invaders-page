@@ -5,7 +5,7 @@ A small original fixed-shooter for the browser: five waves of Glorp aliens, then
 Play: https://skitkod-ab.github.io/space-invaders-page/ (release, `master`)
 Dev preview: https://skitkod-ab.github.io/space-invaders-page/dev/ (latest `dev`)
 
-- Desktop: arrow keys move, Space fires, P pauses.
+- Desktop: arrow keys move, Space fires, B fires the beam cannon, P pauses, M mutes the sound.
 - Phone (landscape): left thumb is a floating joystick, right thumb fires (hold for auto-fire).
 
 Bonus items: Glorps sometimes drop one when they die, and each hit on the boss may drop one. Fly into it
