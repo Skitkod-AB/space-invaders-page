@@ -50,6 +50,7 @@ const MAX_PLAYER_SHOTS = 4;
 const FIRE_COOLDOWN = 0.12;
 const WING_TIPS = [1.5 * P_PX, (SIZE.player.w - 1.5) * P_PX]; // centre of the wing-tip columns
 const WING_TOP = 5 * P_PX; // first row of the wing tips
+const SHOT_SPEED = 420; // px per second (was 540)
 const START_LIVES = 3;
 const MAX_LIVES = 5;
 
@@ -315,7 +316,7 @@ function updatePlayer(dt, canFire) {
 
   if (canFire && input.fire && player.cool <= 0 && pShots.length < MAX_PLAYER_SHOTS) {
     const tipX = player.x + WING_TIPS[player.wing];
-    pShots.push({ x: tipX - 1.5, y: player.y + WING_TOP - 10, w: 3, h: 11, vy: -540 });
+    pShots.push({ x: tipX - 1.5, y: player.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED });
     player.wing = 1 - player.wing;
     player.cool = FIRE_COOLDOWN;
   }

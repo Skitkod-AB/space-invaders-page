@@ -22,6 +22,7 @@
 - 2026-12-01: classic shot slots (user's idea): max 4 player shots on screen, fired alternately from the
   left and right wing tips; a slot frees when the shot hits or leaves the screen (cooldown 0.12s).
   Slots shown bottom-right as SHOTS pips. User is fine with this making the game easier.
+  Player shot speed lowered 540 -> 420 px/s (user, to rebalance difficulty).
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
