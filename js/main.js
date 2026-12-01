@@ -211,7 +211,7 @@ function startLevel(n) {
     }
   }
   const gridW = (L.cols - 1) * SX + AW;
-  form = { x: (W - gridW) / 2, y: 52, dir: 1, anim: 0 };
+  form = { x: (W - gridW) / 2, y: 52, dir: 1, anim: 0, turn: null };
   alienFireT = 1.5;
 }
 
@@ -452,7 +452,23 @@ function updateAliens(dt, canFire = true) {
   // The swarm speeds up as it thins out.
   const frac = 1 - alive.length / aliens.length;
   const speed = L.speed * (1 + 1.3 * frac);
-  form.x += form.dir * speed * dt;
+  // At the edges the swarm makes a smooth U-turn instead of a sharp step: its sideways
+  // speed eases to zero and reverses (cosine) while it glides down by `drop` (eased),
+  // so the path has rounded corners.
+  if (form.turn) {
+    const tr = form.turn;
+    const p0 = tr.t / tr.dur;
+    tr.t = Math.min(tr.dur, tr.t + dt);
+    const p = tr.t / tr.dur;
+    form.x += tr.dir * speed * Math.cos((Math.PI * (p0 + p)) / 2) * dt;
+    form.y += (tr.drop * (Math.cos(Math.PI * p0) - Math.cos(Math.PI * p))) / 2;
+    if (p >= 1) {
+      form.dir = -tr.dir;
+      form.turn = null;
+    }
+  } else {
+    form.x += form.dir * speed * dt;
+  }
   form.anim += dt * (1.2 + speed / 35);
 
   let minX = Infinity;
@@ -465,15 +481,17 @@ function updateAliens(dt, canFire = true) {
     maxY = Math.max(maxY, r.y + r.h);
     a.hit = Math.max(0, a.hit - dt);
   }
-  if (form.dir > 0 && maxX > W - 14) {
-    form.x -= maxX - (W - 14);
-    form.dir = -1;
-    form.y += L.drop;
-  } else if (form.dir < 0 && minX < 14) {
-    form.x += 14 - minX;
-    form.dir = 1;
-    form.y += L.drop;
+  if (!form.turn) {
+    // Start turning early enough that the outward swing of the curve ends at the edge.
+    const dur = 0.45 + L.drop / 40;
+    const reach = (speed * dur) / Math.PI;
+    if ((form.dir > 0 && maxX + reach >= W - 10) || (form.dir < 0 && minX - reach <= 10)) {
+      form.turn = { t: 0, dur, dir: form.dir, drop: L.drop };
+    }
   }
+  // Safety net in case the swarm sped up mid-turn
+  if (maxX > W - 4) form.x -= maxX - (W - 4);
+  if (minX < 4) form.x += 4 - minX;
 
   if (!canFire) return;
 
