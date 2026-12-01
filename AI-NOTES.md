@@ -14,8 +14,13 @@
   proposal was dropped for this). Files: `index.html`, `style.css`, `js/main.js` (game), `js/input.js`
   (keyboard/touch), `js/sprites.js` (mirrored pixel-art).
 - Original game in the fixed-shooter genre (own name, art, levels), not a copy of Space Invaders.
-- GitHub Pages serves the `master` branch root, so the site changes only when an MR is merged.
+- GitHub Pages (since 2026-12-01) is built by `.github/workflows/pages.yml` on every push to `master`
+  or `dev`: `/` = master (release), `/dev/` = dev preview (orange DEV tag, separate best score).
+  The `github-pages` environment allows deploys from `master` and `dev`.
 - Test flags: `?level=N`, `?god`. Headless bot smoke test was run with bun (DOM stubs, not in repo).
+
+- 2026-12-01: user asked for classic shot slots: max 2 player shots on screen, a slot frees when the
+  shot hits or leaves the screen (cooldown only 0.1s). Slots shown bottom-right as SHOTS pips.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
