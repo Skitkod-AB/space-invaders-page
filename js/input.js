@@ -12,6 +12,7 @@ export function initInput({ onStart, onPause, isMenu }) {
   input.touch = matchMedia('(pointer: coarse)').matches;
 
   addEventListener('keydown', (e) => {
+    if (e.target?.tagName === 'INPUT') return; // typing a name in the online lobby
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Enter'].includes(e.code)) {
       e.preventDefault();
     }

@@ -23,6 +23,20 @@
     <button id="pause-btn" aria-label="Pause">II</button>
   </div>
 
+  <!-- Online co-op: start button on the title screen and the name / waiting panel -->
+  <button id="online-btn" hidden>2 PLAYERS ONLINE</button>
+  <div id="lobby" hidden>
+    <form id="lobby-form" autocomplete="off">
+      <h2>2 PLAYERS ONLINE</h2>
+      <p id="lobby-text">Enter your name. You will be paired with the next player who joins.</p>
+      <input id="lobby-name" maxlength="12" placeholder="Your name" enterkeyhint="go" spellcheck="false">
+      <div class="lobby-buttons">
+        <button type="button" id="lobby-back">BACK</button>
+        <button type="submit" id="lobby-go">PLAY</button>
+      </div>
+    </form>
+  </div>
+
   <div id="rotate">
     <div class="rotate-icon">&#x21bb;</div>
     <p>Turn your phone sideways to play</p>

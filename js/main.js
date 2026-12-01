@@ -2,6 +2,7 @@ import { input, initInput, pollInput, keyInput } from './input.js';
 import { buildSprites, SIZE } from './sprites.js';
 import { buildVectorSprites } from './sprites-vector.js';
 import { VERSION } from './version.js';
+import { connect } from './net.js';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -150,6 +151,7 @@ let alienFireT = 0;
 let flashes = []; // muzzle flashes that stick to the fighter or the boss
 let blasts = []; // fire-ball explosions and shock rings
 let items = []; // falling bonus items
+let nextId = 1; // ids for shots and items, so the online guest can match them up
 let popups = []; // floating "+1 SHOT" style texts
 
 const stars = Array.from({ length: 110 }, () => ({
@@ -169,6 +171,8 @@ function makePlayer(idx, name) {
     shieldPop: null, // the shield tearing apart after a hit
     out: false, // dead with no ship left in the shared stock to come back with
     in: { x: 0, y: 0, fire: false },
+    spawn: 0, // counts placements, so the online guest knows when its ship was reset
+    remote: null, // online guest's own report of where its fighter is
     w: PW,
     h: PH,
   };
@@ -179,6 +183,7 @@ function makePlayer(idx, name) {
 // Put a fighter back at its start spot, ready to fly. Score, slots and shield stay.
 function placePlayer(p) {
   const off = G.coop ? (p.idx ? 90 : -90) : 0;
+  p.spawn += 1;
   Object.assign(p, {
     x: W / 2 - PW / 2 + off,
     y: PY_MAX,
@@ -206,11 +211,12 @@ function targetPlayer() {
 }
 
 function newGame() {
-  G.coop = LOCAL2;
+  G.coop = LOCAL2 || !!NET;
   G.lives = G.coop ? COOP_START_LIVES : START_LIVES;
   G.overrun = false;
   G.paused = false;
-  players = G.coop ? [makePlayer(0, 'P1'), makePlayer(1, 'P2')] : [makePlayer(0, '')];
+  const names = NET ? [NET.myName, NET.peer] : ['P1', 'P2'];
+  players = G.coop ? [makePlayer(0, names[0]), makePlayer(1, names[1])] : [makePlayer(0, '')];
   particles = [];
   startLevel(START_LEVEL);
 }
@@ -293,26 +299,397 @@ function toMenu(state) {
   pShots = [];
 }
 
-const isMenu = () => ['title', 'gameover', 'victory'].includes(G.state);
+const isMenu = () => ['title', 'gameover', 'victory', 'netlost', 'lobby'].includes(G.state);
 
 initInput({
   isMenu,
   onStart() {
-    if (isMenu() && G.menuLock <= 0) newGame();
+    if (G.state === 'lobby' || !isMenu() || G.menuLock > 0) return;
+    if (G.state === 'netlost') {
+      G.state = 'title';
+      G.menuLock = 0.4;
+    } else if (NET?.role === 'guest') {
+      NET.session.send({ k: 'restart' }, true);
+    } else {
+      newGame();
+    }
   },
   onPause() {
-    if (!isMenu()) G.paused = !G.paused;
+    if (isMenu()) return;
+    if (NET?.role === 'guest') NET.session.send({ k: 'pause' }, true);
+    else G.paused = !G.paused;
   },
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && !isMenu()) G.paused = true;
+  if (!document.hidden || isMenu()) return;
+  if (NET?.role === 'guest') NET.session.send({ k: 'pause', on: 1 }, true);
+  else G.paused = true;
 });
+
+// ---------------------------------------------------------------------------
+// Online co-op (see js/net.js for the connection itself)
+// ---------------------------------------------------------------------------
+// The first player of a pair is the host: their browser runs the game. The guest's
+// browser flies its own fighter, sends its controls and position, and draws the
+// snapshots the host sends ~30 times a second, a little delayed and smoothed.
+let NET = null; // { role: 'host' | 'guest', session, peer, myName, me }
+const SNAP_EVERY = 1 / 30;
+const INTERP_DELAY = 0.08; // the guest shows the world this many seconds behind the host
+let snapT = 0;
+let snaps = []; // guest: recent snapshots, oldest first
+let fxQueue = []; // guest: effects waiting for their moment
+let renderT = 0; // guest: the host time being shown
+let guestPos = null; // guest: { x, y, spawn } of its own fighter
+let netMsg = ''; // why the online game ended
+const NAME_KEY = 'star-siege-name';
+
+const el = (id) => document.getElementById(id);
+const ui = {
+  btn: el('online-btn'),
+  lobby: el('lobby'),
+  form: el('lobby-form'),
+  text: el('lobby-text'),
+  name: el('lobby-name'),
+  back: el('lobby-back'),
+  go: el('lobby-go'),
+};
+let lobbySession = null;
+
+function lobbyText(str, askName) {
+  ui.text.textContent = str;
+  ui.name.hidden = !askName;
+  ui.go.hidden = !askName;
+}
+
+function openLobby() {
+  if (G.state !== 'title') return;
+  G.state = 'lobby';
+  ui.lobby.hidden = false;
+  ui.name.value = localStorage.getItem(NAME_KEY) || '';
+  lobbyText('Enter your name. You will be paired with the next player who joins.', true);
+  setTimeout(() => ui.name.focus?.(), 50);
+}
+
+function closeLobby() {
+  lobbySession?.close();
+  lobbySession = null;
+  ui.lobby.hidden = true;
+  if (G.state === 'lobby') {
+    G.state = 'title';
+    G.menuLock = 0.4;
+  }
+}
+
+const netReason = (reason, peer) => ({
+  left: `${peer || 'The other player'} left the game.`,
+  lost: `The connection to ${peer} was lost.`,
+  failed: `Could not connect to ${peer}. A network on one side may block direct connections.`,
+  server: 'Could not reach the game server. Please try again later.',
+}[reason] || 'The online game ended.');
+
+function joinQueue(name) {
+  localStorage.setItem(NAME_KEY, name);
+  lobbyText('Looking for a second player...', false);
+  let peer = '';
+  lobbySession = connect(name, {
+    onMessage: (msg) => onNetMessage(msg),
+    onWaiting: () => lobbyText('Waiting for a second player to join...', false),
+    onPaired: (info) => {
+      peer = info.peer;
+      lobbyText(`Found ${peer}! Connecting...`, false);
+    },
+    onOpen: () => {
+      const session = lobbySession;
+      lobbySession = null;
+      ui.lobby.hidden = true;
+      startOnline(session, name);
+    },
+    onClose: (reason) => {
+      if (NET) {
+        endOnline(reason);
+      } else if (G.state === 'lobby') {
+        lobbySession = null;
+        lobbyText(`${netReason(reason, peer)} Press PLAY to try again.`, true);
+      }
+    },
+  });
+}
+
+if (ui.btn) {
+  ui.btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  ui.btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openLobby();
+  });
+  ui.back.addEventListener('click', closeLobby);
+  ui.form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (lobbySession) return;
+    joinQueue(ui.name.value.trim().slice(0, 12) || 'Pilot');
+  });
+  addEventListener('keydown', (e) => {
+    if (e.code === 'KeyO' && G.state === 'title' && e.target?.tagName !== 'INPUT') openLobby();
+    if (e.code === 'Escape' && G.state === 'lobby') closeLobby();
+  });
+}
+
+function startOnline(session, myName) {
+  NET = { role: session.role, session, peer: session.peer, myName, me: session.role === 'host' ? 0 : 1 };
+  netMsg = '';
+  if (NET.role === 'host') {
+    fxOut = [];
+    snapT = 0;
+    newGame();
+  } else {
+    G.coop = true;
+    G.paused = false;
+    players = [makePlayer(0, NET.peer), makePlayer(1, myName)];
+    aliens = [];
+    boss = null;
+    pShots = [];
+    eShots = [];
+    items = [];
+    particles = [];
+    snaps = [];
+    fxQueue = [];
+    guestPos = null;
+    G.state = 'intro';
+    G.banner = 'CONNECTED';
+    G.subBanner = `Playing with ${NET.peer}`;
+  }
+}
+
+function endOnline(reason) {
+  if (!NET) return;
+  netMsg = netReason(reason, NET.peer);
+  NET.session.close();
+  NET = null;
+  fxOut = null;
+  G.state = 'netlost';
+  G.paused = false;
+  G.menuLock = 1;
+  pShots = [];
+  eShots = [];
+}
+
+// Messages from the other browser
+function onNetMessage(msg) {
+  if (!NET) return;
+  if (NET.role === 'host') {
+    const p = players[1];
+    if (msg.k === 'i' && p) {
+      p.in = { x: clamp(+msg.x || 0, -1, 1), y: clamp(+msg.y || 0, -1, 1), fire: !!msg.f };
+      p.remote = { x: +msg.px || 0, y: +msg.py || 0, spawn: msg.sp };
+    } else if (msg.k === 'pause' && !isMenu()) {
+      G.paused = msg.on ? true : !G.paused;
+    } else if (msg.k === 'restart' && isMenu() && G.menuLock <= 0) {
+      newGame();
+    }
+  } else if (msg.k === 's') {
+    if (!snaps.length || msg.t > snaps[snaps.length - 1].t) snaps.push(msg);
+    if (snaps.length > 30) snaps.shift();
+  } else if (msg.k === 'fx') {
+    for (const e of msg.e) fxQueue.push({ t: msg.t, e });
+  }
+}
+
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const ITEM_CODES = { shot: 's', shield: 'h', life: 'l' };
+const ITEM_KINDS = { s: 'shot', h: 'shield', l: 'life' };
+
+// Host: everything the guest needs to draw the game
+function snapshot() {
+  return {
+    k: 's',
+    t: r3(G.time),
+    g: [G.state, G.level, G.lives, G.overrun ? 1 : 0, G.paused ? 1 : 0, r1(G.shake), r3(G.screenFlash),
+      G.banner, G.subBanner, G.menuLock > 0 ? 1 : 0],
+    p: players.map((p) => [r1(p.x), r1(p.y), p.dead > 0 ? 1 : 0, r3(Math.max(0, p.boom)), r3(p.inv),
+      r3(p.glint), p.shield ? 1 : 0, p.shieldPop ? [r3(p.shieldPop.t), r1(p.shieldPop.hx), r1(p.shieldPop.hy)] : 0,
+      p.slots, p.score, p.out ? 1 : 0, p.spawn]),
+    a: aliens.map((a) => (a.alive ? (a.hit > 0 ? 'abc' : '012')[a.type] : '.')).join(''),
+    f: aliens.length ? [r1(form.x), r1(form.y), r3(form.anim)] : 0,
+    b: boss ? [r1(boss.x), r1(boss.y), boss.hp, r3(boss.flash), r3(boss.glint), r1(boss.jx), r3(boss.t)] : 0,
+    s: pShots.map((x) => [x.id, r1(x.x), r1(x.y), x.owner]),
+    e: eShots.map((x) => [x.id, r1(x.x), r1(x.y), x.w, x.h, x.kind === 'orb' ? 1 : 0]),
+    i: items.map((x) => [x.id, ITEM_CODES[x.kind], r1(x.x), r1(x.y), r3(x.t)]),
+  };
+}
+
+function hostSend(dt) {
+  if (fxOut.length) {
+    NET.session.send({ k: 'fx', t: r3(G.time), e: fxOut }, true);
+    fxOut = [];
+  }
+  snapT += dt;
+  if (snapT >= SNAP_EVERY) {
+    snapT = 0;
+    NET.session.send(snapshot());
+  }
+}
+
+// Guest: show the world as the host saw it INTERP_DELAY seconds ago, blending between
+// the two snapshots around that moment.
+function guestUpdate(dt) {
+  G.time += dt;
+  for (const st of stars) {
+    st.y += st.v * dt;
+    if (st.y > H) {
+      st.y = 0;
+      st.x = Math.random() * W;
+    }
+  }
+  updateParticles(dt);
+  updateEffects(dt);
+  if (!snaps.length) return;
+  const latest = snaps[snaps.length - 1];
+  const target = latest.t - INTERP_DELAY;
+  renderT += dt;
+  if (Math.abs(renderT - target) > 0.4) renderT = target;
+  else renderT += (target - renderT) * 0.08;
+  while (snaps.length > 2 && snaps[1].t <= renderT) snaps.shift();
+  const s0 = snaps[0];
+  const s1 = snaps.length > 1 ? snaps[1] : s0;
+  const a = s1.t > s0.t ? clamp((renderT - s0.t) / (s1.t - s0.t), 0, 1) : 1;
+  applySnapshot(s0, s1, a);
+  while (fxQueue.length && fxQueue[0].t <= renderT) {
+    const ev = fxQueue.shift().e;
+    FX[ev[0]]?.(...ev.slice(1));
+  }
+  flyGuest(dt, latest);
+}
+
+function applySnapshot(s0, s1, a) {
+  const L = (u, v) => u + (v - u) * a;
+  const g = s1.g;
+  [G.state, G.level, G.lives] = g;
+  G.overrun = !!g[3];
+  G.paused = !!g[4];
+  G.shake = g[5];
+  G.screenFlash = g[6];
+  G.banner = g[7];
+  G.subBanner = g[8];
+  G.menuLock = g[9];
+
+  s1.p.forEach((q1, i) => {
+    const p = players[i];
+    if (!p) return;
+    const q0 = s0.p[i] && s0.p[i][11] === q1[11] ? s0.p[i] : q1;
+    p.x = L(q0[0], q1[0]);
+    p.y = L(q0[1], q1[1]);
+    p.dead = q1[2];
+    p.boom = q1[3];
+    p.inv = q1[4];
+    p.glint = q1[5];
+    p.shield = !!q1[6];
+    p.shieldPop = q1[7] ? { t: q1[7][0], hx: q1[7][1], hy: q1[7][2] } : null;
+    p.slots = q1[8];
+    p.score = q1[9];
+    p.out = !!q1[10];
+  });
+
+  if (!s1.f) {
+    aliens = [];
+  } else {
+    const L5 = LEVELS[G.level - 1];
+    if (L5 && (aliens.length !== s1.a.length || aliens.level !== G.level)) {
+      aliens = [];
+      for (let row = 0; row < L5.rows; row++) {
+        for (let col = 0; col < L5.cols; col++) aliens.push({ row, col, type: 0, alive: false, hit: 0 });
+      }
+      aliens.level = G.level;
+      form = { x: s1.f[0], y: s1.f[1], anim: 0 };
+    }
+    [...s1.a].forEach((c, i) => {
+      const al = aliens[i];
+      if (!al) return;
+      al.alive = c !== '.';
+      if (al.alive) {
+        const k = '012abc'.indexOf(c);
+        al.type = k % 3;
+        al.hit = k > 2 ? 0.1 : 0;
+      }
+    });
+    const f0 = s0.f && s0.g[1] === G.level ? s0.f : s1.f;
+    form.x = L(f0[0], s1.f[0]);
+    form.y = L(f0[1], s1.f[1]);
+    form.anim = s1.f[2];
+  }
+
+  if (s1.b) {
+    const b0 = s0.b || s1.b;
+    boss = boss || { w: BW, h: BH };
+    [, , boss.hp, boss.flash, boss.glint, , boss.t] = s1.b;
+    boss.x = L(b0[0], s1.b[0]);
+    boss.y = L(b0[1], s1.b[1]);
+    boss.jx = s1.b[5];
+  } else {
+    boss = null;
+  }
+
+  const byId = (list) => new Map(list.map((x) => [x[0], x]));
+  const ps0 = byId(s0.s);
+  pShots = s1.s.map((x) => {
+    const o = ps0.get(x[0]) || x;
+    return { id: x[0], x: L(o[1], x[1]), y: L(o[2], x[2]), w: 3, h: 11, owner: x[3] };
+  });
+  const es0 = byId(s0.e);
+  eShots = s1.e.map((x) => {
+    const o = es0.get(x[0]) || x;
+    return { id: x[0], x: L(o[1], x[1]), y: L(o[2], x[2]), w: x[3], h: x[4], kind: x[5] ? 'orb' : 'zig' };
+  });
+  const it0 = byId(s0.i);
+  items = s1.i.map((x) => {
+    const o = it0.get(x[0]) || x;
+    return { id: x[0], kind: ITEM_KINDS[x[1]], x: L(o[2], x[2]), y: L(o[3], x[3]), t: x[4] };
+  });
+}
+
+// The guest moves its own fighter at once (no waiting for the host) and reports where it is.
+const FLYING_STATES = ['intro', 'play', 'clear', 'dying', 'bossdown'];
+function flyGuest(dt, latest) {
+  const me = players[NET.me];
+  const q = latest.p[NET.me];
+  if (!me || !q) return;
+  if (!guestPos || guestPos.spawn !== q[11]) guestPos = { x: q[0], y: q[1], spawn: q[11] };
+  const alive = !q[2];
+  if (alive && FLYING_STATES.includes(G.state) && !G.paused) {
+    guestPos.x = clamp(guestPos.x + input.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
+    guestPos.y = clamp(guestPos.y + input.y * PLAYER_SPEED * 0.7 * dt, PY_MIN_COOP, PY_MAX);
+  }
+  if (alive) {
+    me.x = guestPos.x;
+    me.y = guestPos.y;
+  }
+  NET.session.send({
+    k: 'i', x: r3(input.x), y: r3(input.y), f: input.fire ? 1 : 0,
+    px: r1(guestPos.x), py: r1(guestPos.y), sp: guestPos.spawn,
+  });
+}
+
+let onlineBtnShown = null;
+function syncOnlineButton() {
+  const show = G.state === 'title' && !NET;
+  if (ui.btn && show !== onlineBtnShown) {
+    ui.btn.hidden = !show;
+    onlineBtnShown = show;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Effects
 // ---------------------------------------------------------------------------
+// Online: the host records every effect it starts and sends them to the guest, which
+// plays them itself (the effects use random numbers, so they are not sent frame by frame).
+let fxOut = null;
+const r1 = (v) => Math.round(v * 10) / 10;
+function emit(name, args) {
+  if (fxOut) fxOut.push([name, ...args.map((v) => (typeof v === 'number' ? r1(v) : v))]);
+}
+
 function explode(x, y, color, n = 16, speed = 150, life = 0.7) {
+  emit('x', [x, y, color, n, speed, life]);
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
     const v = rand(speed * 0.25, speed);
@@ -331,15 +708,18 @@ function explode(x, y, color, n = 16, speed = 150, life = 0.7) {
 
 // A burst of light at a gun, attached to the fighter or the boss so it moves with it.
 function addMuzzle(owner, ox, oy, r, color) {
+  emit('m', [owner, ox, oy, r, color]);
   flashes.push({ owner, ox, oy, r, color, t: 0, max: 0.11 });
 }
 
 // A fire ball: expands and fades. `delay` lets a chain of them go off one after another.
 function addBlast(x, y, r, delay = 0) {
+  emit('b', [x, y, r, delay]);
   blasts.push({ x, y, r, t: -delay, dur: rand(0.35, 0.55) });
 }
 
 function addShockRing(x, y, r) {
+  emit('r', [x, y, r]);
   blasts.push({ x, y, r, t: 0, dur: 0.9, ring: true });
 }
 
@@ -494,8 +874,16 @@ function updatePlayer(p, dt, canFire) {
     return;
   }
   const yMin = G.coop ? PY_MIN_COOP : PY_MIN;
-  p.x = clamp(p.x + p.in.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
-  p.y = clamp(p.y + p.in.y * PLAYER_SPEED * 0.7 * dt, yMin, PY_MAX);
+  if (p.remote) {
+    // The online guest flies its own fighter and reports where it is.
+    if (p.remote.spawn === p.spawn) {
+      p.x = clamp(p.remote.x, 8, W - 8 - PW);
+      p.y = clamp(p.remote.y, yMin, PY_MAX);
+    }
+  } else {
+    p.x = clamp(p.x + p.in.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
+    p.y = clamp(p.y + p.in.y * PLAYER_SPEED * 0.7 * dt, yMin, PY_MAX);
+  }
   p.inv = Math.max(0, p.inv - dt);
   p.grace = Math.max(0, p.grace - dt);
   p.cool -= dt;
@@ -503,7 +891,7 @@ function updatePlayer(p, dt, canFire) {
   const inFlight = pShots.filter((s) => s.owner === p.idx).length;
   if (canFire && p.in.fire && p.cool <= 0 && inFlight < p.slots) {
     const tipX = p.x + WING_TIPS[p.wing];
-    pShots.push({ x: tipX - 1.5, y: p.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED, owner: p.idx });
+    pShots.push({ x: tipX - 1.5, y: p.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED, owner: p.idx, id: nextId++ });
     addMuzzle(p.idx, WING_TIPS[p.wing], WING_TOP - 1, 10, PLAYER_COLORS[p.idx]);
     p.glint = 0.09;
     p.wing = 1 - p.wing;
@@ -610,7 +998,7 @@ function updateAliens(dt, canFire = true) {
       shooter = shooters[Math.floor(Math.random() * shooters.length)];
     }
     const r = alienRect(shooter);
-    eShots.push({ x: r.x + r.w / 2 - 2, y: r.y + r.h - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig' });
+    eShots.push({ x: r.x + r.w / 2 - 2, y: r.y + r.h - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig', id: nextId++ });
   }
 }
 
@@ -655,6 +1043,7 @@ function bossAttack(phase2) {
       addMuzzle('boss', x - b.x, y - b.y, 14, '#ff5ad8');
     }
     eShots.push({
+      id: nextId++,
       x: x - 4,
       y: y - 4,
       w: 8,
@@ -844,26 +1233,31 @@ function hitAlien(a, r, shooter) {
   if (a.type > 0) {
     // The outer shell cracks off in big shards; a smaller Glorp is left inside.
     explode(cx, cy, color, 12, 110, 0.5);
-    for (let i = 0; i < 9; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const v = rand(60, 150);
-      particles.push({
-        x: cx + Math.cos(ang) * r.w * 0.35,
-        y: cy + Math.sin(ang) * r.h * 0.35,
-        vx: Math.cos(ang) * v,
-        vy: Math.sin(ang) * v,
-        life: rand(0.4, 0.75),
-        max: 0.75,
-        color,
-        size: 4,
-      });
-    }
+    shellShards(cx, cy, r.w, r.h, color);
     a.type -= 1;
     a.hit = 0.1;
   } else {
     a.alive = false;
     explode(cx, cy, color, 18);
     if (Math.random() < ALIEN_DROP_CHANCE) dropItem(cx, cy, ALIEN_DROPS);
+  }
+}
+
+function shellShards(cx, cy, w, h, color) {
+  emit('s', [cx, cy, w, h, color]);
+  for (let i = 0; i < 9; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const v = rand(60, 150);
+    particles.push({
+      x: cx + Math.cos(ang) * w * 0.35,
+      y: cy + Math.sin(ang) * h * 0.35,
+      vx: Math.cos(ang) * v,
+      vy: Math.sin(ang) * v,
+      life: rand(0.4, 0.75),
+      max: 0.75,
+      color,
+      size: 4,
+    });
   }
 }
 
@@ -880,7 +1274,7 @@ function dropItem(x, y, table) {
     }
     r -= p;
   }
-  items.push({ kind, x: clamp(x, ITEM_R + 4, W - ITEM_R - 4), y, t: Math.random() * 6 });
+  items.push({ kind, x: clamp(x, ITEM_R + 4, W - ITEM_R - 4), y, t: Math.random() * 6, id: nextId++ });
 }
 
 function updateItems(dt) {
@@ -902,8 +1296,15 @@ function updateItems(dt) {
 }
 
 function popup(p, str, color) {
-  popups.push({ str, color, x: p.x + PW / 2, y: p.y - 8, t: 0 });
+  popupAt(p.x + PW / 2, p.y - 8, str, color);
 }
+
+function popupAt(x, y, str, color) {
+  emit('u', [x, y, str, color]);
+  popups.push({ str, color, x, y, t: 0 });
+}
+
+const FX = { x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt };
 
 function collect(p, it) {
   const color = ITEM_COLORS[it.kind];
@@ -1523,6 +1924,14 @@ function drawOverlay() {
     if (G.menuLock <= 0 && Math.floor(G.time * 2) % 2 === 0) {
       text(input.touch ? 'TAP TO PLAY AGAIN' : 'PRESS ENTER TO PLAY AGAIN', W / 2, H / 2 + 56, 18, '#ffe66b');
     }
+  } else if (G.state === 'netlost') {
+    dim(0.6);
+    text('ONLINE GAME OVER', W / 2, H / 2 - 60, 40, '#ffc56b', 'center', 16);
+    text(netMsg, W / 2, H / 2 - 12, 16, '#ffffff');
+    text(scoreLine(), W / 2, H / 2 + 20, 16, '#8fe3ff');
+    if (G.menuLock <= 0 && Math.floor(G.time * 2) % 2 === 0) {
+      text(input.touch ? 'TAP TO CONTINUE' : 'PRESS ENTER TO CONTINUE', W / 2, H / 2 + 66, 18, '#ffe66b');
+    }
   } else if (G.state === 'victory') {
     dim(0.45);
     text('VICTORY!', W / 2, H / 2 - 60, 52, '#ffe66b', 'center', 20);
@@ -1560,16 +1969,16 @@ function drawTitle() {
   const controls = input.touch
     ? 'Left thumb: move   -   Right thumb: fire'
     : 'Arrow keys: move   -   Space: fire   -   P: pause';
-  text(controls, W / 2, 312, 15, '#9aa4c8');
+  text(controls, W / 2, 300, 15, '#9aa4c8');
 
   if (Math.floor(G.time * 2) % 2 === 0) {
-    text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 360, 22, '#ffe66b', 'center', 10);
+    text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 330, 22, '#ffe66b', 'center', 10);
   }
-  if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 400, 15, '#ffe66b');
+  if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 360, 15, '#ffe66b');
   text(VERSION === 'local' ? 'local build' : `v${VERSION}`, W - 12, H - 12, 12, '#6c7598', 'right');
   if (IS_DEV) drawDevTag();
   if (input.touch && !document.documentElement.requestFullscreen) {
-    text('Tip: "Add to Home Screen" plays it fullscreen', W / 2, 428, 13, '#6c7598');
+    text('Tip: "Add to Home Screen" plays it fullscreen', 12, H - 12, 12, '#6c7598', 'left');
   }
 }
 
@@ -1585,12 +1994,16 @@ function frame(now) {
   if (G.coop && LOCAL2) {
     players[0].in = keyInput('wasd');
     players[1].in = keyInput('arrows');
-  } else {
+  } else if (players[0]) {
     players[0].in = input;
   }
-  // On phones the game waits while the screen is held upright.
+  // On phones the game waits while the screen is held upright (offline only: online the
+  // game goes on).
   const portrait = input.touch && innerHeight > innerWidth;
-  if (!portrait) update(dt);
+  if (NET?.role === 'guest') guestUpdate(dt);
+  else if (!portrait || NET) update(dt);
+  if (NET?.role === 'host') hostSend(dt);
+  syncOnlineButton();
   draw();
   requestAnimationFrame(frame);
 }
