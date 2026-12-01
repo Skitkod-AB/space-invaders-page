@@ -1123,3 +1123,9 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// Service worker: makes the browser re-check index.html on every visit, so a new
+// deploy shows up right away (see sw.js). Only on the real site, not locally.
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

@@ -55,6 +55,20 @@ jobs:
             echo "export const VERSION = '$major.$minor';" > js/version.js
             echo "$b: $major.$minor"
           done
+      - name: Add cache-busting versions to script and style URLs
+        # GitHub Pages lets browsers cache every file for 10 minutes and has no way to
+        # change that. So each deploy gives the scripts and the stylesheet new URLs
+        # (?v=<commit>), and sw.js makes the browser re-check index.html every time.
+        # Every import of a module must get the same suffix, or it would load twice.
+        run: |
+          for b in master dev; do
+            cd "$GITHUB_WORKSPACE/$b"
+            h=$(git rev-parse --short HEAD)
+            sed -i -E "s#(src=\"js/[a-z-]+\.js)\"#\1?v=$h\"#g; s#(href=\"style\.css)\"#\1?v=$h\"#g" index.html
+            sed -i -E "s#(from '\./[a-z-]+\.js)'#\1?v=$h'#g" js/*.js
+            echo "$b: ?v=$h"
+            grep -ho '[a-z-]*\.\(js\|css\)?v=[0-9a-f]*' index.html js/*.js | sort | uniq -c || true
+          done
       - name: Assemble site
         run: |
           mkdir site
