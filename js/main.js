@@ -50,7 +50,7 @@ const MAX_PLAYER_SHOTS = 4;
 const FIRE_COOLDOWN = 0.12;
 const WING_TIPS = [1.5 * P_PX, (SIZE.player.w - 1.5) * P_PX]; // centre of the wing-tip columns
 const WING_TOP = 5 * P_PX; // first row of the wing tips
-const SHOT_SPEED = 420; // px per second (was 540)
+const SHOT_SPEED = 340; // px per second
 const START_LIVES = 3;
 const MAX_LIVES = 5;
 
@@ -66,6 +66,7 @@ const BOSS_LEVEL = LEVELS.length + 1;
 const ROW_TYPES = { 3: [2, 1, 0], 4: [2, 1, 0, 0], 5: [2, 1, 1, 0, 0] };
 const POINTS = [10, 20, 30];
 const BOSS_HP = 60;
+const BOSS_SHOT_SCALE = 0.85; // boss shots are 15% slower than originally tuned, easier to dodge
 
 // The dev preview lives under /dev/ on GitHub Pages; it gets a label and its own best score.
 const IS_DEV = /\/dev\/?$/.test(location.pathname.replace(/index\.html$/, ''));
@@ -440,8 +441,8 @@ function bossAttack(phase2) {
       y: y - 4,
       w: 8,
       h: 8,
-      vx: Math.sin(angle) * speed,
-      vy: Math.cos(angle) * speed,
+      vx: Math.sin(angle) * speed * BOSS_SHOT_SCALE,
+      vy: Math.cos(angle) * speed * BOSS_SHOT_SCALE,
       kind: 'orb',
     });
   };
