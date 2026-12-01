@@ -1728,7 +1728,7 @@ function drawAliens() {
   for (const a of aliens) {
     if (!a.alive) continue;
     const r = alienRect(a);
-    const frame = Math.floor(base + ((a.col * 5 + a.row * 3) * frames) / 24) % frames;
+    const frame = Math.floor(Math.abs(base) + ((a.col * 5 + a.row * 3) * frames) / 24) % frames;
     const img = SPR.alien[a.type][frame];
     ctx.drawImage(img, r.x, r.y, r.w, r.h);
     if (a.hit > 0) drawGlint(img, r.x, r.y, r.w, r.h, (a.hit / 0.1) * 0.8);
@@ -2264,7 +2264,7 @@ function drawTitle() {
 
   // Points table
   const frames = SPR.alien[0].length;
-  const frame = Math.floor(G.time * 0.9 * frames) % frames;
+  const frame = Math.floor(Math.abs(G.time) * 0.9 * frames) % frames;
   for (let t = 2; t >= 0; t--) {
     const y = 172 + (2 - t) * 38;
     const k = ALIEN_SCALE[t];
@@ -2298,7 +2298,11 @@ function drawTitle() {
 players = [makePlayer(0, '')];
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(1 / 30, (now - last) / 1000);
+  // Ask for the next frame first, so one bad frame can never stop the game.
+  requestAnimationFrame(frame);
+  // The first timestamp can be a little earlier than the clock read at start-up, so
+  // never let the time step go negative.
+  const dt = clamp((now - last) / 1000, 0, 1 / 30) || 0;
   last = now;
   pollInput();
   if (G.coop && LOCAL2) {
@@ -2317,7 +2321,6 @@ function frame(now) {
   const mine = players[NET ? NET.me : 0];
   showBeamButton(!!mine && mine.beams > 0 && !isMenu() && mine.dead <= 0);
   draw();
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
