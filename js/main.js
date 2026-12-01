@@ -42,8 +42,11 @@ const SY = 38;
 const PY_MIN = H - 100; // player can move up and down inside this band
 const PY_MAX = H - 12 - PH;
 const PLAYER_SPEED = 290;
-const FIRE_COOLDOWN = 0.28;
-const MAX_PLAYER_SHOTS = 3;
+// Classic shot "slots": at most 2 of your shots exist at once. A slot frees up when
+// its shot hits something or leaves the screen. The tiny cooldown only keeps a held
+// fire button from releasing both shots in the same instant.
+const MAX_PLAYER_SHOTS = 2;
+const FIRE_COOLDOWN = 0.1;
 const START_LIVES = 3;
 const MAX_LIVES = 5;
 
@@ -60,7 +63,9 @@ const ROW_TYPES = { 3: [2, 1, 0], 4: [2, 1, 0, 0], 5: [2, 1, 1, 0, 0] };
 const POINTS = [10, 20, 30];
 const BOSS_HP = 60;
 
-const HI_KEY = 'star-siege-hi';
+// The dev preview lives under /dev/ on GitHub Pages; it gets a label and its own best score.
+const IS_DEV = /\/dev\/?$/.test(location.pathname.replace(/index\.html$/, ''));
+const HI_KEY = IS_DEV ? 'star-siege-hi-dev' : 'star-siege-hi';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -701,6 +706,25 @@ function drawHud() {
   for (let i = 0; i < G.lives; i++) {
     ctx.drawImage(SPR.player, 12 + i * 24, H - 18, 20, 14);
   }
+  // Shot slots, bottom-right: lit = ready to fire, dim = shot still in flight
+  text('SHOTS', W - 44, H - 12, 12, '#9aa4c8', 'right');
+  for (let i = 0; i < MAX_PLAYER_SHOTS; i++) {
+    const ready = i < MAX_PLAYER_SHOTS - pShots.length;
+    ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
+    if (ready) {
+      ctx.shadowColor = '#7fd8ff';
+      ctx.shadowBlur = 6;
+    }
+    ctx.fillRect(W - 34 + i * 12, H - 20, 4, 14);
+    ctx.shadowBlur = 0;
+  }
+  if (IS_DEV) drawDevTag();
+}
+
+function drawDevTag() {
+  ctx.fillStyle = '#ff9a3c';
+  ctx.fillRect(14, 30, 44, 16);
+  text('DEV', 36, 39, 12, '#05060f');
 }
 
 function drawOverlay() {
@@ -764,6 +788,7 @@ function drawTitle() {
     text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 360, 22, '#ffe66b', 'center', 10);
   }
   if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 400, 15, '#ffe66b');
+  if (IS_DEV) drawDevTag();
   if (input.touch && !document.documentElement.requestFullscreen) {
     text('Tip: "Add to Home Screen" plays it fullscreen', W / 2, 428, 13, '#6c7598');
   }
