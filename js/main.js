@@ -1,5 +1,6 @@
 import { input, initInput, pollInput } from './input.js';
 import { buildSprites, SIZE } from './sprites.js';
+import { VERSION } from './version.js';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -797,6 +798,7 @@ function drawTitle() {
     text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 360, 22, '#ffe66b', 'center', 10);
   }
   if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 400, 15, '#ffe66b');
+  text(VERSION === 'local' ? 'local build' : `v${VERSION}`, W - 12, H - 12, 12, '#6c7598', 'right');
   if (IS_DEV) drawDevTag();
   if (input.touch && !document.documentElement.requestFullscreen) {
     text('Tip: "Add to Home Screen" plays it fullscreen', W / 2, 428, 13, '#6c7598');

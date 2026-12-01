@@ -30,11 +30,31 @@ jobs:
         with:
           ref: master
           path: master
+          fetch-depth: 0
       - name: Check out dev
         uses: actions/checkout@v4
         with:
           ref: dev
           path: dev
+          fetch-depth: 0
+      - name: Stamp version numbers
+        # major = number in the VERSION file (0 if missing).
+        # minor = non-merge commits since the last commit that changed VERSION,
+        #         or since the start of the repo while VERSION was never changed.
+        run: |
+          for b in master dev; do
+            cd "$GITHUB_WORKSPACE/$b"
+            major=$(cat VERSION 2>/dev/null | tr -dc '0-9'); major=${major:-0}
+            changes=$(git log --format=%H -- VERSION)
+            if [ "$(echo "$changes" | grep -c .)" -le 1 ]; then
+              minor=$(git rev-list --count --no-merges HEAD)
+            else
+              minor=$(git rev-list --count --no-merges "$(echo "$changes" | head -1)..HEAD")
+            fi
+            mkdir -p js
+            echo "export const VERSION = '$major.$minor';" > js/version.js
+            echo "$b: $major.$minor"
+          done
       - name: Assemble site
         run: |
           mkdir site
