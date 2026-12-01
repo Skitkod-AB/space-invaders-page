@@ -11,7 +11,8 @@ Dev preview: https://skitkod-ab.github.io/space-invaders-page/dev/ (latest `dev`
 Plain HTML + JavaScript modules, no build step. To run locally: `python3 -m http.server` and open
 http://localhost:8000.
 
-Testing helpers: `?level=6` starts at that level, `?god` makes the fighter invincible.
+Testing helpers: `?level=6` starts at that level, `?god` makes the fighter invincible,
+`?retro` shows the original pixel-art sprites instead of the smooth vector ones.
 
 Version: shown on the start screen as `<major>.<minor>`. Major is the number in `VERSION`; minor is the
 number of commits since the major last changed. It is stamped in when GitHub Pages publishes the site.

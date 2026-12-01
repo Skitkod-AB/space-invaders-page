@@ -29,5 +29,10 @@
   (or since repo start while it was never changed). The Pages workflow writes it into `js/version.js`
   at deploy; the committed file says 'local'. Shown bottom-right on the title screen.
 
+- Art (2026-12-01, user asked to modernise): smooth vector sprites in `js/sprites-vector.js` (canvas paths
+  and gradients, rendered at screen resolution, rebuilt on resize). Same sizes/hitboxes as the pixel art,
+  which stays available with `?retro` (`js/sprites.js`). Preview screenshots can be rendered headlessly
+  with bun + @napi-rs/canvas (installed in the session scratchpad only).
+
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
