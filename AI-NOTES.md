@@ -53,9 +53,9 @@
   ignored by browsers. So the Pages workflow appends `?v=<commit>` to the script/style URLs and module
   imports (all imports must get the same suffix), and `sw.js` (service worker) re-checks index.html on
   every navigation with `cache: 'no-cache'`. Registered only on https.
-- Bonus items (2026-12-01, user's design): a Glorp drops one with 12% chance when it dies; each
-  non-fatal boss hit drops one with 10% chance (about 6 per fight; user first said every hit, then
-  "a chance on each hit", then "less often"). Kinds and weights
+- Bonus items (2026-12-01, user's design): a Glorp drops one with 8.4% chance when it dies; each
+  non-fatal boss hit drops one with 7% chance (about 4 per fight; user first said every hit, then
+  "a chance on each hit", then "less often", then all items -30%). Kinds and weights
   (Glorp / boss): shot slot +1 up to 8 (54% / 50%), shield (42% / 49%), extra life (4% / 1%, max 5 lives; halved on user's request).
   Extra pickups at the cap give points. The shield is invisible except for a pulse every 1.7s: lightning-like sine waves wash
   along one side of the circle (random side each pulse) and fade (user rejected bubble/rim/motes looks).
@@ -65,6 +65,8 @@
   carry over between levels. 8 slots fit the 0.12s cooldown, so no fire-rate change was needed.
 - Pages deploy (2026-12-01): deploy-pages sometimes says "No artifacts named github-pages" right after a
   successful upload (happened twice in a row). The workflow now retries the deploy after 30s and 60s.
+- Getting hit (2026-12-01, user's bug report): only the shot that hit disappears; other enemy shots keep
+  flying (they used to be wiped). The boss keeps moving (without firing) while the fighter explodes.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).

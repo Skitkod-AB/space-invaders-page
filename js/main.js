@@ -73,9 +73,9 @@ const MAX_LIVES = 5;
 // shot = one more shot slot (up to 8), shield = blocks one enemy projectile, life = 1UP.
 const ITEM_R = 10;
 const ITEM_FALL = 75; // px per second
-const ALIEN_DROP_CHANCE = 0.12;
+const ALIEN_DROP_CHANCE = 0.084;
 const ALIEN_DROPS = { shot: 0.54, shield: 0.42, life: 0.04 };
-const BOSS_DROP_CHANCE = 0.1; // per hit: about 6 items over the whole fight
+const BOSS_DROP_CHANCE = 0.07; // per hit: about 4 items over the whole fight
 const BOSS_DROPS = { shot: 0.5, shield: 0.49, life: 0.01 };
 const SHIELD_R = 27;
 const SHIELD_POP = 0.8; // seconds the shield takes to tear apart when it is hit
@@ -390,7 +390,8 @@ function update(dt) {
       G.timer -= dt;
       updatePlayer(dt, false);
       updateShots(dt);
-      if (!boss) updateAliens(dt, false);
+      if (boss) updateBoss(dt); // it stops firing once the fighter is gone
+      else updateAliens(dt, false);
       if (G.timer <= 0) toMenu('gameover');
       break;
     case 'bossdown':
@@ -732,11 +733,14 @@ function collide() {
       continue;
     }
     if (overlap(s, hb)) {
+      // Only the shot that hit is used up; the others keep flying.
+      s.dead = true;
       killPlayer();
-      return;
+      break;
     }
   }
   eShots = eShots.filter((s) => !s.dead);
+  if (player.dead > 0) return;
   if (boss && overlap(hb, { x: boss.x + 8, y: boss.y + 8, w: boss.w - 16, h: boss.h - 12 })) {
     killPlayer();
     return;
@@ -883,7 +887,6 @@ function overrun() {
     addBlast(player.x + PW / 2, player.y + PH / 2, 18);
   }
   player.dead = Infinity;
-  eShots = [];
   shake(6);
   G.state = 'dying';
   G.timer = PLAYER_BOOM + 2.2;
@@ -901,7 +904,6 @@ function killPlayer() {
   G.shield = false;
   shieldPop = null;
   G.slots = Math.max(START_SHOT_SLOTS, G.slots - 2);
-  eShots = [];
   if (G.lives <= 0) {
     player.dead = Infinity;
     G.state = 'dying';
