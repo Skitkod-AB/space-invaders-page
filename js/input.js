@@ -12,7 +12,8 @@ export function initInput({ onStart, onPause, isMenu }) {
   input.touch = matchMedia('(pointer: coarse)').matches;
 
   addEventListener('keydown', (e) => {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+    if (e.target?.tagName === 'INPUT') return; // typing a name in the online lobby
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Enter'].includes(e.code)) {
       e.preventDefault();
     }
     if (e.repeat) return;
@@ -34,6 +35,25 @@ export function pollInput() {
   input.x = clamp(kx + stick.x, -1, 1);
   input.y = clamp(ky + stick.y, -1, 1);
   input.fire = keys.has('Space') || firePointers.size > 0;
+}
+
+// One player's share of the keyboard, for two players on one keyboard (?local2).
+const SCHEMES = {
+  wasd: { l: ['KeyA'], r: ['KeyD'], u: ['KeyW'], d: ['KeyS'], f: ['Space'] },
+  arrows: {
+    l: ['ArrowLeft'], r: ['ArrowRight'], u: ['ArrowUp'], d: ['ArrowDown'],
+    f: ['Enter', 'NumpadEnter', 'ShiftRight'],
+  },
+};
+const anyKey = (codes) => codes.some((c) => keys.has(c));
+
+export function keyInput(scheme) {
+  const k = SCHEMES[scheme];
+  return {
+    x: (anyKey(k.r) ? 1 : 0) - (anyKey(k.l) ? 1 : 0),
+    y: (anyKey(k.d) ? 1 : 0) - (anyKey(k.u) ? 1 : 0),
+    fire: anyKey(k.f),
+  };
 }
 
 // Ask for fullscreen + landscape lock (works on Android; iPhone ignores it,

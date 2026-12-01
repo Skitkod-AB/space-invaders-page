@@ -57,15 +57,21 @@ function roundRect(g, x, y, w, h, r) {
 // ---------------------------------------------------------------------------
 // Player fighter (39 x 27). Wing cannons sit at x = 4.5 and 34.5, where shots start.
 // ---------------------------------------------------------------------------
-function drawPlayer(g, w, h) {
+// Colour sets: player 1 is ice blue, player 2 (co-op) is amber.
+const PLAYER_PALETTES = [
+  { gun: ['#1d5f86', '#bfefff'], hull: ['#eafaff', '#8fe3ff', '#2f86b8'], edge: '#1d5f86', stripe: '#2f6fd6' },
+  { gun: ['#86471d', '#ffe3bf'], hull: ['#fff6ea', '#ffc56b', '#c0702a'], edge: '#7a3a12', stripe: '#d8572a' },
+];
+
+function drawPlayer(g, w, h, pal = PLAYER_PALETTES[0]) {
   const cx = w / 2;
 
   // Wing cannons
   for (const x of [4.5, w - 4.5]) {
     const grad = g.createLinearGradient(x - 2, 0, x + 2, 0);
-    grad.addColorStop(0, '#1d5f86');
-    grad.addColorStop(0.5, '#bfefff');
-    grad.addColorStop(1, '#1d5f86');
+    grad.addColorStop(0, pal.gun[0]);
+    grad.addColorStop(0.5, pal.gun[1]);
+    grad.addColorStop(1, pal.gun[0]);
     g.fillStyle = grad;
     roundRect(g, x - 1.8, 12, 3.6, 11, 1.6);
     g.fill();
@@ -78,18 +84,18 @@ function drawPlayer(g, w, h) {
     [3, 24.5], [3, 20], [cx - 5.5, 15], [cx - 4, 9],
   ]);
   const hull = g.createLinearGradient(0, 0, 0, h);
-  hull.addColorStop(0, '#eafaff');
-  hull.addColorStop(0.55, '#8fe3ff');
-  hull.addColorStop(1, '#2f86b8');
+  hull.addColorStop(0, pal.hull[0]);
+  hull.addColorStop(0.55, pal.hull[1]);
+  hull.addColorStop(1, pal.hull[2]);
   g.fillStyle = hull;
   g.fill();
   g.lineWidth = 0.9;
-  g.strokeStyle = '#1d5f86';
+  g.strokeStyle = pal.edge;
   g.lineJoin = 'round';
   g.stroke();
 
   // Wing stripes
-  g.strokeStyle = '#2f6fd6';
+  g.strokeStyle = pal.stripe;
   g.lineWidth = 1.4;
   g.beginPath();
   g.moveTo(cx - 7, 18.5);
@@ -293,6 +299,7 @@ export function buildVectorSprites(sizes, res) {
   const bossImg = make(boss.w, boss.h, res, drawBoss);
   return {
     player: make(player.w, player.h, res, drawPlayer),
+    player2: make(player.w, player.h, res, (g, w, h) => drawPlayer(g, w, h, PLAYER_PALETTES[1])),
     alien: alienFrames,
     alienColors: GLORP_COLORS,
     boss: bossImg,

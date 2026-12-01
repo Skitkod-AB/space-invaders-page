@@ -95,6 +95,7 @@ export function buildSprites() {
   });
   return {
     player: render(PLAYER, PLAYER_PAL),
+    player2: render(PLAYER, { X: '#ffc56b', W: '#ffffff', B: '#d8572a' }),
     alien,
     alienColors: GLORP_COLORS,
     boss: render(BOSS, BOSS_PAL),

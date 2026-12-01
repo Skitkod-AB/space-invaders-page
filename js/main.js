@@ -1,7 +1,8 @@
-import { input, initInput, pollInput } from './input.js';
+import { input, initInput, pollInput, keyInput } from './input.js';
 import { buildSprites, SIZE } from './sprites.js';
 import { buildVectorSprites } from './sprites-vector.js';
 import { VERSION } from './version.js';
+import { connect } from './net.js';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -52,11 +53,12 @@ resize();
 
 const SX = 50; // alien grid spacing
 const SY = 38;
-const PY_MIN = H / 2; // the fighter can move anywhere in the bottom half
+const PY_MIN = H / 2; // alone, the fighter can move anywhere in the bottom half
+const PY_MIN_COOP = 40; // in co-op the fighters can fly over the whole screen
 const GROUND = H - 4; // a Glorp touching this line means game over
 const PY_MAX = H - 12 - PH;
 const PLAYER_SPEED = 290;
-// Classic shot "slots": only G.slots of your shots exist at once (2 at the start, bonus
+// Classic shot "slots": only `slots` of a fighter's shots exist at once (2 at the start, bonus
 // items add more, up to 8). A slot frees up when its shot hits something or leaves the
 // screen. Shots alternate between the left and right wing tips. The short cooldown keeps
 // a held fire button from emptying all slots in the same instant.
@@ -68,6 +70,10 @@ const WING_TOP = 5 * P_PX; // first row of the wing tips
 const SHOT_SPEED = 340; // px per second
 const START_LIVES = 3;
 const MAX_LIVES = 5;
+// Co-op: both fighters share one stock of ships (the two in play count as part of it).
+const COOP_START_LIVES = 5;
+const COOP_MAX_LIVES = 8;
+const PLAYER_COLORS = ['#8fe3ff', '#ffc56b'];
 
 // Bonus items. A Glorp sometimes drops one when it dies; each hit on the boss may drop one.
 // shot = one more shot slot (up to 8), shield = blocks one enemy projectile, life = 1UP.
@@ -110,6 +116,9 @@ const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h 
 const params = new URLSearchParams(location.search);
 const START_LEVEL = clamp(parseInt(params.get('level'), 10) || 1, 1, BOSS_LEVEL);
 const GOD_MODE = params.has('god');
+// ?local2: co-op for two people on one keyboard (WASD + Space, arrows + Enter). Used to
+// test the co-op rules before the network game.
+const LOCAL2 = params.has('local2');
 
 // ---------------------------------------------------------------------------
 // State
@@ -128,11 +137,10 @@ const G = {
   banner: '',
   subBanner: '',
   time: 0,
-  slots: START_SHOT_SLOTS, // shot slots, raised by bonus items
-  shield: false,
+  coop: false,
 };
 
-let player;
+let players = []; // one fighter, or two in co-op
 let aliens = [];
 let form;
 let boss = null;
@@ -143,8 +151,8 @@ let alienFireT = 0;
 let flashes = []; // muzzle flashes that stick to the fighter or the boss
 let blasts = []; // fire-ball explosions and shock rings
 let items = []; // falling bonus items
+let nextId = 1; // ids for shots and items, so the online guest can match them up
 let popups = []; // floating "+1 SHOT" style texts
-let shieldPop = null; // the shield rippling away after a hit
 
 const stars = Array.from({ length: 110 }, () => ({
   x: Math.random() * W,
@@ -153,12 +161,32 @@ const stars = Array.from({ length: 110 }, () => ({
   b: rand(0.25, 1),
 }));
 
-function resetPlayer() {
-  player = {
-    x: W / 2 - PW / 2,
-    y: PY_MAX,
+function makePlayer(idx, name) {
+  const p = {
+    idx,
+    name,
+    score: 0,
+    slots: START_SHOT_SLOTS, // shot slots, raised by bonus items
+    shield: false,
+    shieldPop: null, // the shield tearing apart after a hit
+    out: false, // dead with no ship left in the shared stock to come back with
+    in: { x: 0, y: 0, fire: false },
+    spawn: 0, // counts placements, so the online guest knows when its ship was reset
+    remote: null, // online guest's own report of where its fighter is
     w: PW,
     h: PH,
+  };
+  placePlayer(p);
+  return p;
+}
+
+// Put a fighter back at its start spot, ready to fly. Score, slots and shield stay.
+function placePlayer(p) {
+  const off = G.coop ? (p.idx ? 90 : -90) : 0;
+  p.spawn += 1;
+  Object.assign(p, {
+    x: W / 2 - PW / 2 + off,
+    y: PY_MAX,
     cool: 0,
     wing: 0, // 0 = left wing fires next, 1 = right
     inv: 0,
@@ -167,16 +195,28 @@ function resetPlayer() {
     boomT: 0,
     glint: 0,
     grace: 0, // short safety window right after the shield pops
-  };
+  });
+}
+
+const maxLives = () => (G.coop ? COOP_MAX_LIVES : MAX_LIVES);
+const isAlive = (p) => p.dead <= 0;
+const alivePlayers = () => players.filter(isAlive);
+const totalScore = () => players.reduce((n, p) => n + p.score, 0);
+// Ships in the stock that nobody is using: fighters in play (or about to respawn) hold one each.
+const spareShips = (except) => G.lives - players.filter((q) => q !== except && !q.out).length;
+// Enemies aim at a random fighter that is still flying.
+function targetPlayer() {
+  const alive = alivePlayers();
+  return alive.length ? alive[Math.floor(Math.random() * alive.length)] : players[0];
 }
 
 function newGame() {
-  G.score = 0;
-  G.lives = START_LIVES;
+  G.coop = LOCAL2 || !!NET;
+  G.lives = G.coop ? COOP_START_LIVES : START_LIVES;
   G.overrun = false;
   G.paused = false;
-  G.slots = START_SHOT_SLOTS;
-  G.shield = false;
+  const names = NET ? [NET.myName, NET.peer] : ['P1', 'P2'];
+  players = G.coop ? [makePlayer(0, names[0]), makePlayer(1, names[1])] : [makePlayer(0, '')];
   particles = [];
   startLevel(START_LEVEL);
 }
@@ -193,15 +233,19 @@ function startLevel(n) {
   blasts = [];
   items = [];
   popups = [];
-  shieldPop = null;
   G.shake = 0;
   G.screenFlash = 0;
-  resetPlayer();
+  // A fighter that was out of ships comes back for the new level if the stock allows.
+  for (const p of players) {
+    if (p.out && spareShips(p) > 0) p.out = false;
+    p.shieldPop = null;
+    if (!p.out) placePlayer(p);
+  }
 
   if (n === BOSS_LEVEL) {
     G.banner = 'FINAL LEVEL';
     G.subBanner = 'The Hive Warden approaches';
-    if (G.lives < MAX_LIVES) {
+    if (G.lives < maxLives()) {
       G.lives += 1;
       G.subBanner += '  -  EXTRA LIFE!';
     }
@@ -239,8 +283,10 @@ function startLevel(n) {
 }
 
 function saveHi() {
-  if (G.score > G.hi) {
-    G.hi = G.score;
+  if (G.coop) return; // the best score is a single-player record
+  const score = totalScore();
+  if (score > G.hi) {
+    G.hi = score;
     localStorage.setItem(HI_KEY, String(G.hi));
   }
 }
@@ -253,26 +299,397 @@ function toMenu(state) {
   pShots = [];
 }
 
-const isMenu = () => ['title', 'gameover', 'victory'].includes(G.state);
+const isMenu = () => ['title', 'gameover', 'victory', 'netlost', 'lobby'].includes(G.state);
 
 initInput({
   isMenu,
   onStart() {
-    if (isMenu() && G.menuLock <= 0) newGame();
+    if (G.state === 'lobby' || !isMenu() || G.menuLock > 0) return;
+    if (G.state === 'netlost') {
+      G.state = 'title';
+      G.menuLock = 0.4;
+    } else if (NET?.role === 'guest') {
+      NET.session.send({ k: 'restart' }, true);
+    } else {
+      newGame();
+    }
   },
   onPause() {
-    if (!isMenu()) G.paused = !G.paused;
+    if (isMenu()) return;
+    if (NET?.role === 'guest') NET.session.send({ k: 'pause' }, true);
+    else G.paused = !G.paused;
   },
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && !isMenu()) G.paused = true;
+  if (!document.hidden || isMenu()) return;
+  if (NET?.role === 'guest') NET.session.send({ k: 'pause', on: 1 }, true);
+  else G.paused = true;
 });
+
+// ---------------------------------------------------------------------------
+// Online co-op (see js/net.js for the connection itself)
+// ---------------------------------------------------------------------------
+// The first player of a pair is the host: their browser runs the game. The guest's
+// browser flies its own fighter, sends its controls and position, and draws the
+// snapshots the host sends ~30 times a second, a little delayed and smoothed.
+let NET = null; // { role: 'host' | 'guest', session, peer, myName, me }
+const SNAP_EVERY = 1 / 30;
+const INTERP_DELAY = 0.08; // the guest shows the world this many seconds behind the host
+let snapT = 0;
+let snaps = []; // guest: recent snapshots, oldest first
+let fxQueue = []; // guest: effects waiting for their moment
+let renderT = 0; // guest: the host time being shown
+let guestPos = null; // guest: { x, y, spawn } of its own fighter
+let netMsg = ''; // why the online game ended
+const NAME_KEY = 'star-siege-name';
+
+const el = (id) => document.getElementById(id);
+const ui = {
+  btn: el('online-btn'),
+  lobby: el('lobby'),
+  form: el('lobby-form'),
+  text: el('lobby-text'),
+  name: el('lobby-name'),
+  back: el('lobby-back'),
+  go: el('lobby-go'),
+};
+let lobbySession = null;
+
+function lobbyText(str, askName) {
+  ui.text.textContent = str;
+  ui.name.hidden = !askName;
+  ui.go.hidden = !askName;
+}
+
+function openLobby() {
+  if (G.state !== 'title') return;
+  G.state = 'lobby';
+  ui.lobby.hidden = false;
+  ui.name.value = localStorage.getItem(NAME_KEY) || '';
+  lobbyText('Enter your name. You will be paired with the next player who joins.', true);
+  setTimeout(() => ui.name.focus?.(), 50);
+}
+
+function closeLobby() {
+  lobbySession?.close();
+  lobbySession = null;
+  ui.lobby.hidden = true;
+  if (G.state === 'lobby') {
+    G.state = 'title';
+    G.menuLock = 0.4;
+  }
+}
+
+const netReason = (reason, peer) => ({
+  left: `${peer || 'The other player'} left the game.`,
+  lost: `The connection to ${peer} was lost.`,
+  failed: `Could not connect to ${peer}. A network on one side may block direct connections.`,
+  server: 'Could not reach the game server. Please try again later.',
+}[reason] || 'The online game ended.');
+
+function joinQueue(name) {
+  localStorage.setItem(NAME_KEY, name);
+  lobbyText('Looking for a second player...', false);
+  let peer = '';
+  lobbySession = connect(name, {
+    onMessage: (msg) => onNetMessage(msg),
+    onWaiting: () => lobbyText('Waiting for a second player to join...', false),
+    onPaired: (info) => {
+      peer = info.peer;
+      lobbyText(`Found ${peer}! Connecting...`, false);
+    },
+    onOpen: () => {
+      const session = lobbySession;
+      lobbySession = null;
+      ui.lobby.hidden = true;
+      startOnline(session, name);
+    },
+    onClose: (reason) => {
+      if (NET) {
+        endOnline(reason);
+      } else if (G.state === 'lobby') {
+        lobbySession = null;
+        lobbyText(`${netReason(reason, peer)} Press PLAY to try again.`, true);
+      }
+    },
+  });
+}
+
+if (ui.btn) {
+  ui.btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  ui.btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openLobby();
+  });
+  ui.back.addEventListener('click', closeLobby);
+  ui.form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (lobbySession) return;
+    joinQueue(ui.name.value.trim().slice(0, 12) || 'Pilot');
+  });
+  addEventListener('keydown', (e) => {
+    if (e.code === 'KeyO' && G.state === 'title' && e.target?.tagName !== 'INPUT') openLobby();
+    if (e.code === 'Escape' && G.state === 'lobby') closeLobby();
+  });
+}
+
+function startOnline(session, myName) {
+  NET = { role: session.role, session, peer: session.peer, myName, me: session.role === 'host' ? 0 : 1 };
+  netMsg = '';
+  if (NET.role === 'host') {
+    fxOut = [];
+    snapT = 0;
+    newGame();
+  } else {
+    G.coop = true;
+    G.paused = false;
+    players = [makePlayer(0, NET.peer), makePlayer(1, myName)];
+    aliens = [];
+    boss = null;
+    pShots = [];
+    eShots = [];
+    items = [];
+    particles = [];
+    snaps = [];
+    fxQueue = [];
+    guestPos = null;
+    G.state = 'intro';
+    G.banner = 'CONNECTED';
+    G.subBanner = `Playing with ${NET.peer}`;
+  }
+}
+
+function endOnline(reason) {
+  if (!NET) return;
+  netMsg = netReason(reason, NET.peer);
+  NET.session.close();
+  NET = null;
+  fxOut = null;
+  G.state = 'netlost';
+  G.paused = false;
+  G.menuLock = 1;
+  pShots = [];
+  eShots = [];
+}
+
+// Messages from the other browser
+function onNetMessage(msg) {
+  if (!NET) return;
+  if (NET.role === 'host') {
+    const p = players[1];
+    if (msg.k === 'i' && p) {
+      p.in = { x: clamp(+msg.x || 0, -1, 1), y: clamp(+msg.y || 0, -1, 1), fire: !!msg.f };
+      p.remote = { x: +msg.px || 0, y: +msg.py || 0, spawn: msg.sp };
+    } else if (msg.k === 'pause' && !isMenu()) {
+      G.paused = msg.on ? true : !G.paused;
+    } else if (msg.k === 'restart' && isMenu() && G.menuLock <= 0) {
+      newGame();
+    }
+  } else if (msg.k === 's') {
+    if (!snaps.length || msg.t > snaps[snaps.length - 1].t) snaps.push(msg);
+    if (snaps.length > 30) snaps.shift();
+  } else if (msg.k === 'fx') {
+    for (const e of msg.e) fxQueue.push({ t: msg.t, e });
+  }
+}
+
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const ITEM_CODES = { shot: 's', shield: 'h', life: 'l' };
+const ITEM_KINDS = { s: 'shot', h: 'shield', l: 'life' };
+
+// Host: everything the guest needs to draw the game
+function snapshot() {
+  return {
+    k: 's',
+    t: r3(G.time),
+    g: [G.state, G.level, G.lives, G.overrun ? 1 : 0, G.paused ? 1 : 0, r1(G.shake), r3(G.screenFlash),
+      G.banner, G.subBanner, G.menuLock > 0 ? 1 : 0],
+    p: players.map((p) => [r1(p.x), r1(p.y), p.dead > 0 ? 1 : 0, r3(Math.max(0, p.boom)), r3(p.inv),
+      r3(p.glint), p.shield ? 1 : 0, p.shieldPop ? [r3(p.shieldPop.t), r1(p.shieldPop.hx), r1(p.shieldPop.hy)] : 0,
+      p.slots, p.score, p.out ? 1 : 0, p.spawn]),
+    a: aliens.map((a) => (a.alive ? (a.hit > 0 ? 'abc' : '012')[a.type] : '.')).join(''),
+    f: aliens.length ? [r1(form.x), r1(form.y), r3(form.anim)] : 0,
+    b: boss ? [r1(boss.x), r1(boss.y), boss.hp, r3(boss.flash), r3(boss.glint), r1(boss.jx), r3(boss.t)] : 0,
+    s: pShots.map((x) => [x.id, r1(x.x), r1(x.y), x.owner]),
+    e: eShots.map((x) => [x.id, r1(x.x), r1(x.y), x.w, x.h, x.kind === 'orb' ? 1 : 0]),
+    i: items.map((x) => [x.id, ITEM_CODES[x.kind], r1(x.x), r1(x.y), r3(x.t)]),
+  };
+}
+
+function hostSend(dt) {
+  if (fxOut.length) {
+    NET.session.send({ k: 'fx', t: r3(G.time), e: fxOut }, true);
+    fxOut = [];
+  }
+  snapT += dt;
+  if (snapT >= SNAP_EVERY) {
+    snapT = 0;
+    NET.session.send(snapshot());
+  }
+}
+
+// Guest: show the world as the host saw it INTERP_DELAY seconds ago, blending between
+// the two snapshots around that moment.
+function guestUpdate(dt) {
+  G.time += dt;
+  for (const st of stars) {
+    st.y += st.v * dt;
+    if (st.y > H) {
+      st.y = 0;
+      st.x = Math.random() * W;
+    }
+  }
+  updateParticles(dt);
+  updateEffects(dt);
+  if (!snaps.length) return;
+  const latest = snaps[snaps.length - 1];
+  const target = latest.t - INTERP_DELAY;
+  renderT += dt;
+  if (Math.abs(renderT - target) > 0.4) renderT = target;
+  else renderT += (target - renderT) * 0.08;
+  while (snaps.length > 2 && snaps[1].t <= renderT) snaps.shift();
+  const s0 = snaps[0];
+  const s1 = snaps.length > 1 ? snaps[1] : s0;
+  const a = s1.t > s0.t ? clamp((renderT - s0.t) / (s1.t - s0.t), 0, 1) : 1;
+  applySnapshot(s0, s1, a);
+  while (fxQueue.length && fxQueue[0].t <= renderT) {
+    const ev = fxQueue.shift().e;
+    FX[ev[0]]?.(...ev.slice(1));
+  }
+  flyGuest(dt, latest);
+}
+
+function applySnapshot(s0, s1, a) {
+  const L = (u, v) => u + (v - u) * a;
+  const g = s1.g;
+  [G.state, G.level, G.lives] = g;
+  G.overrun = !!g[3];
+  G.paused = !!g[4];
+  G.shake = g[5];
+  G.screenFlash = g[6];
+  G.banner = g[7];
+  G.subBanner = g[8];
+  G.menuLock = g[9];
+
+  s1.p.forEach((q1, i) => {
+    const p = players[i];
+    if (!p) return;
+    const q0 = s0.p[i] && s0.p[i][11] === q1[11] ? s0.p[i] : q1;
+    p.x = L(q0[0], q1[0]);
+    p.y = L(q0[1], q1[1]);
+    p.dead = q1[2];
+    p.boom = q1[3];
+    p.inv = q1[4];
+    p.glint = q1[5];
+    p.shield = !!q1[6];
+    p.shieldPop = q1[7] ? { t: q1[7][0], hx: q1[7][1], hy: q1[7][2] } : null;
+    p.slots = q1[8];
+    p.score = q1[9];
+    p.out = !!q1[10];
+  });
+
+  if (!s1.f) {
+    aliens = [];
+  } else {
+    const L5 = LEVELS[G.level - 1];
+    if (L5 && (aliens.length !== s1.a.length || aliens.level !== G.level)) {
+      aliens = [];
+      for (let row = 0; row < L5.rows; row++) {
+        for (let col = 0; col < L5.cols; col++) aliens.push({ row, col, type: 0, alive: false, hit: 0 });
+      }
+      aliens.level = G.level;
+      form = { x: s1.f[0], y: s1.f[1], anim: 0 };
+    }
+    [...s1.a].forEach((c, i) => {
+      const al = aliens[i];
+      if (!al) return;
+      al.alive = c !== '.';
+      if (al.alive) {
+        const k = '012abc'.indexOf(c);
+        al.type = k % 3;
+        al.hit = k > 2 ? 0.1 : 0;
+      }
+    });
+    const f0 = s0.f && s0.g[1] === G.level ? s0.f : s1.f;
+    form.x = L(f0[0], s1.f[0]);
+    form.y = L(f0[1], s1.f[1]);
+    form.anim = s1.f[2];
+  }
+
+  if (s1.b) {
+    const b0 = s0.b || s1.b;
+    boss = boss || { w: BW, h: BH };
+    [, , boss.hp, boss.flash, boss.glint, , boss.t] = s1.b;
+    boss.x = L(b0[0], s1.b[0]);
+    boss.y = L(b0[1], s1.b[1]);
+    boss.jx = s1.b[5];
+  } else {
+    boss = null;
+  }
+
+  const byId = (list) => new Map(list.map((x) => [x[0], x]));
+  const ps0 = byId(s0.s);
+  pShots = s1.s.map((x) => {
+    const o = ps0.get(x[0]) || x;
+    return { id: x[0], x: L(o[1], x[1]), y: L(o[2], x[2]), w: 3, h: 11, owner: x[3] };
+  });
+  const es0 = byId(s0.e);
+  eShots = s1.e.map((x) => {
+    const o = es0.get(x[0]) || x;
+    return { id: x[0], x: L(o[1], x[1]), y: L(o[2], x[2]), w: x[3], h: x[4], kind: x[5] ? 'orb' : 'zig' };
+  });
+  const it0 = byId(s0.i);
+  items = s1.i.map((x) => {
+    const o = it0.get(x[0]) || x;
+    return { id: x[0], kind: ITEM_KINDS[x[1]], x: L(o[2], x[2]), y: L(o[3], x[3]), t: x[4] };
+  });
+}
+
+// The guest moves its own fighter at once (no waiting for the host) and reports where it is.
+const FLYING_STATES = ['intro', 'play', 'clear', 'dying', 'bossdown'];
+function flyGuest(dt, latest) {
+  const me = players[NET.me];
+  const q = latest.p[NET.me];
+  if (!me || !q) return;
+  if (!guestPos || guestPos.spawn !== q[11]) guestPos = { x: q[0], y: q[1], spawn: q[11] };
+  const alive = !q[2];
+  if (alive && FLYING_STATES.includes(G.state) && !G.paused) {
+    guestPos.x = clamp(guestPos.x + input.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
+    guestPos.y = clamp(guestPos.y + input.y * PLAYER_SPEED * 0.7 * dt, PY_MIN_COOP, PY_MAX);
+  }
+  if (alive) {
+    me.x = guestPos.x;
+    me.y = guestPos.y;
+  }
+  NET.session.send({
+    k: 'i', x: r3(input.x), y: r3(input.y), f: input.fire ? 1 : 0,
+    px: r1(guestPos.x), py: r1(guestPos.y), sp: guestPos.spawn,
+  });
+}
+
+let onlineBtnShown = null;
+function syncOnlineButton() {
+  const show = G.state === 'title' && !NET;
+  if (ui.btn && show !== onlineBtnShown) {
+    ui.btn.hidden = !show;
+    onlineBtnShown = show;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Effects
 // ---------------------------------------------------------------------------
+// Online: the host records every effect it starts and sends them to the guest, which
+// plays them itself (the effects use random numbers, so they are not sent frame by frame).
+let fxOut = null;
+const r1 = (v) => Math.round(v * 10) / 10;
+function emit(name, args) {
+  if (fxOut) fxOut.push([name, ...args.map((v) => (typeof v === 'number' ? r1(v) : v))]);
+}
+
 function explode(x, y, color, n = 16, speed = 150, life = 0.7) {
+  emit('x', [x, y, color, n, speed, life]);
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
     const v = rand(speed * 0.25, speed);
@@ -291,15 +708,18 @@ function explode(x, y, color, n = 16, speed = 150, life = 0.7) {
 
 // A burst of light at a gun, attached to the fighter or the boss so it moves with it.
 function addMuzzle(owner, ox, oy, r, color) {
+  emit('m', [owner, ox, oy, r, color]);
   flashes.push({ owner, ox, oy, r, color, t: 0, max: 0.11 });
 }
 
 // A fire ball: expands and fades. `delay` lets a chain of them go off one after another.
 function addBlast(x, y, r, delay = 0) {
+  emit('b', [x, y, r, delay]);
   blasts.push({ x, y, r, t: -delay, dur: rand(0.35, 0.55) });
 }
 
 function addShockRing(x, y, r) {
+  emit('r', [x, y, r]);
   blasts.push({ x, y, r, t: 0, dur: 0.9, ring: true });
 }
 
@@ -337,9 +757,11 @@ function updateEffects(dt) {
     p.y -= 28 * dt;
   }
   popups = popups.filter((p) => p.t < 1.1);
-  if (shieldPop) {
-    shieldPop.t += dt;
-    if (shieldPop.t >= SHIELD_POP) shieldPop = null;
+  for (const p of players) {
+    if (p.shieldPop) {
+      p.shieldPop.t += dt;
+      if (p.shieldPop.t >= SHIELD_POP) p.shieldPop = null;
+    }
   }
 }
 
@@ -367,11 +789,11 @@ function update(dt) {
   switch (G.state) {
     case 'intro':
       G.timer -= dt;
-      updatePlayer(dt, false);
+      updatePlayers(dt, false);
       if (G.timer <= 0) G.state = 'play';
       break;
     case 'play':
-      updatePlayer(dt, true);
+      updatePlayers(dt, true);
       updateShots(dt);
       updateItems(dt);
       if (boss) updateBoss(dt);
@@ -381,14 +803,14 @@ function update(dt) {
       break;
     case 'clear':
       G.timer -= dt;
-      updatePlayer(dt, false);
+      updatePlayers(dt, false);
       updateShots(dt);
       updateItems(dt);
       if (G.timer <= 0) startLevel(G.level + 1);
       break;
     case 'dying':
       G.timer -= dt;
-      updatePlayer(dt, false);
+      updatePlayers(dt, false);
       updateShots(dt);
       if (boss) updateBoss(dt); // it stops firing once the fighter is gone
       else updateAliens(dt, false);
@@ -396,7 +818,7 @@ function update(dt) {
       break;
     case 'bossdown':
       updateBossDown(dt);
-      updatePlayer(dt, false);
+      updatePlayers(dt, false);
       updateShots(dt);
       break;
     default:
@@ -417,49 +839,63 @@ function updateParticles(dt) {
 
 const PLAYER_BOOM = 0.9; // seconds of small blasts before the fighter breaks apart
 
-function updatePlayer(dt, canFire) {
-  player.glint = Math.max(0, player.glint - dt);
-  if (player.boom > 0) {
-    player.boom -= dt;
-    player.boomT -= dt;
-    if (player.boomT <= 0) {
-      const [bx, by] = shapePoint(SPR.player, player.x, player.y, PW, PH);
+function updatePlayers(dt, canFire) {
+  for (const p of players) updatePlayer(p, dt, canFire);
+}
+
+function updatePlayer(p, dt, canFire) {
+  p.glint = Math.max(0, p.glint - dt);
+  if (p.boom > 0) {
+    p.boom -= dt;
+    p.boomT -= dt;
+    if (p.boomT <= 0) {
+      const [bx, by] = shapePoint(SPR.player, p.x, p.y, PW, PH);
       addBlast(bx, by, rand(11, 17));
-      player.boomT = rand(0.05, 0.09);
+      p.boomT = rand(0.05, 0.09);
     }
-    if (player.boom <= 0) {
-      const cx = player.x + PW / 2;
-      const cy = player.y + PH / 2;
+    if (p.boom <= 0) {
+      const cx = p.x + PW / 2;
+      const cy = p.y + PH / 2;
       addBlast(cx, cy, 34);
       addBlast(cx - 10, cy + 3, 18, 0.08);
       addBlast(cx + 10, cy + 2, 18, 0.14);
-      explode(cx, cy, '#8fe3ff', 34, 220, 1.1);
+      explode(cx, cy, PLAYER_COLORS[p.idx], 34, 220, 1.1);
       explode(cx, cy, '#ffb347', 18, 160, 0.9);
       explode(cx, cy, '#ffffff', 14, 120, 0.8);
       shake(5);
     }
   }
-  if (player.dead > 0) {
-    player.dead -= dt;
-    if (player.dead <= 0) {
-      resetPlayer();
-      player.inv = 2;
+  if (p.dead > 0) {
+    p.dead -= dt;
+    if (p.dead <= 0) {
+      placePlayer(p);
+      p.inv = 2;
     }
     return;
   }
-  player.x = clamp(player.x + input.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
-  player.y = clamp(player.y + input.y * PLAYER_SPEED * 0.7 * dt, PY_MIN, PY_MAX);
-  player.inv = Math.max(0, player.inv - dt);
-  player.grace = Math.max(0, player.grace - dt);
-  player.cool -= dt;
+  const yMin = G.coop ? PY_MIN_COOP : PY_MIN;
+  if (p.remote) {
+    // The online guest flies its own fighter and reports where it is.
+    if (p.remote.spawn === p.spawn) {
+      p.x = clamp(p.remote.x, 8, W - 8 - PW);
+      p.y = clamp(p.remote.y, yMin, PY_MAX);
+    }
+  } else {
+    p.x = clamp(p.x + p.in.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
+    p.y = clamp(p.y + p.in.y * PLAYER_SPEED * 0.7 * dt, yMin, PY_MAX);
+  }
+  p.inv = Math.max(0, p.inv - dt);
+  p.grace = Math.max(0, p.grace - dt);
+  p.cool -= dt;
 
-  if (canFire && input.fire && player.cool <= 0 && pShots.length < G.slots) {
-    const tipX = player.x + WING_TIPS[player.wing];
-    pShots.push({ x: tipX - 1.5, y: player.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED });
-    addMuzzle('player', WING_TIPS[player.wing], WING_TOP - 1, 10, '#7fd8ff');
-    player.glint = 0.09;
-    player.wing = 1 - player.wing;
-    player.cool = FIRE_COOLDOWN;
+  const inFlight = pShots.filter((s) => s.owner === p.idx).length;
+  if (canFire && p.in.fire && p.cool <= 0 && inFlight < p.slots) {
+    const tipX = p.x + WING_TIPS[p.wing];
+    pShots.push({ x: tipX - 1.5, y: p.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED, owner: p.idx, id: nextId++ });
+    addMuzzle(p.idx, WING_TIPS[p.wing], WING_TOP - 1, 10, PLAYER_COLORS[p.idx]);
+    p.glint = 0.09;
+    p.wing = 1 - p.wing;
+    p.cool = FIRE_COOLDOWN;
   }
 }
 
@@ -540,7 +976,7 @@ function updateAliens(dt, canFire = true) {
   alienFireT -= dt;
   if (alienFireT <= 0) {
     alienFireT = L.fireEvery * rand(0.6, 1.4);
-    if (eShots.length >= L.maxShots || player.dead > 0) return;
+    if (eShots.length >= L.maxShots || !alivePlayers().length) return;
 
     // Only the lowest alien of a column can shoot.
     const bottom = new Map();
@@ -551,7 +987,8 @@ function updateAliens(dt, canFire = true) {
     const shooters = [...bottom.values()];
     let shooter;
     if (Math.random() < 0.4) {
-      const px = player.x + PW / 2;
+      const target = targetPlayer();
+      const px = target.x + PW / 2;
       shooter = shooters.reduce((best, a) => {
         const ar = alienRect(a);
         const d = Math.abs(ar.x + ar.w / 2 - px);
@@ -561,7 +998,7 @@ function updateAliens(dt, canFire = true) {
       shooter = shooters[Math.floor(Math.random() * shooters.length)];
     }
     const r = alienRect(shooter);
-    eShots.push({ x: r.x + r.w / 2 - 2, y: r.y + r.h - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig' });
+    eShots.push({ x: r.x + r.w / 2 - 2, y: r.y + r.h - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig', id: nextId++ });
   }
 }
 
@@ -575,7 +1012,7 @@ function updateBoss(dt) {
   // Agile movement: pick a new target spot often, sometimes right above the player.
   b.retarget -= dt;
   if (b.retarget <= 0) {
-    if (Math.random() < 0.35) b.tx = player.x + PW / 2 - b.w / 2;
+    if (Math.random() < 0.35) b.tx = targetPlayer().x + PW / 2 - b.w / 2;
     else b.tx = rand(16, W - 16 - b.w);
     b.tx = clamp(b.tx, 16, W - 16 - b.w);
     b.retarget = phase2 ? rand(0.35, 1.0) : rand(0.7, 1.6);
@@ -588,7 +1025,7 @@ function updateBoss(dt) {
   b.y = 56 + Math.sin(b.t * 1.7) * 10;
 
   b.fireT -= dt;
-  if (b.fireT <= 0 && player.dead <= 0) {
+  if (b.fireT <= 0 && alivePlayers().length) {
     bossAttack(phase2);
     b.fireT = phase2 ? rand(0.4, 0.7) : rand(0.65, 1.05);
   }
@@ -606,6 +1043,7 @@ function bossAttack(phase2) {
       addMuzzle('boss', x - b.x, y - b.y, 14, '#ff5ad8');
     }
     eShots.push({
+      id: nextId++,
       x: x - 4,
       y: y - 4,
       w: 8,
@@ -619,7 +1057,8 @@ function bossAttack(phase2) {
   const r = Math.random();
   if (r < 0.4) {
     // Aimed shot(s)
-    const aim = Math.atan2(player.x + PW / 2 - cx, player.y + PH / 2 - by);
+    const target = targetPlayer();
+    const aim = Math.atan2(target.x + PW / 2 - cx, target.y + PH / 2 - by);
     if (phase2) {
       orb(cx, by, aim - 0.12, 270);
       orb(cx, by, aim + 0.12, 270);
@@ -693,99 +1132,132 @@ function hitbox(p) {
   return { x: p.x + 7, y: p.y + 6, w: p.w - 14, h: p.h - 8 };
 }
 
+const bossBox = () => ({ x: boss.x + 8, y: boss.y + 8, w: boss.w - 16, h: boss.h - 12 });
+// Can this fighter be hit right now?
+const hittable = (p) => p.dead <= 0 && p.inv <= 0;
+
 function collide() {
-  // Player shots vs aliens / boss
+  // Player shots vs aliens / boss, and vs the other fighter (friendly fire hurts)
   for (const s of pShots) {
+    const shooter = players[s.owner];
     if (boss) {
-      if (boss.hp <= 0) continue;
-      const bb = { x: boss.x + 8, y: boss.y + 8, w: boss.w - 16, h: boss.h - 12 };
-      if (overlap(s, bb)) {
+      if (boss.hp > 0 && overlap(s, bossBox())) {
         s.dead = true;
         boss.hp -= 1;
         boss.flash = 0.07;
-        G.score += 10;
+        shooter.score += 10;
         explode(s.x, s.y, '#ffe66b', 6, 90, 0.35);
         if (boss.hp <= 0) bossDefeated();
         else if (Math.random() < BOSS_DROP_CHANCE) dropItem(s.x + s.w / 2, s.y, BOSS_DROPS);
       }
+    } else {
+      for (const a of aliens) {
+        if (!a.alive) continue;
+        const r = alienRect(a);
+        if (overlap(s, r)) {
+          s.dead = true;
+          hitAlien(a, r, shooter);
+          break;
+        }
+      }
+    }
+    if (s.dead || G.state !== 'play') continue;
+    for (const q of players) {
+      if (q.idx === s.owner || !hittable(q)) continue;
+      if (shotHits(q, s)) break;
+    }
+  }
+  pShots = pShots.filter((s) => !s.dead);
+
+  if (G.state !== 'play') return;
+  for (const p of players) {
+    if (!hittable(p)) continue;
+    for (const s of eShots) {
+      if (shotHits(p, s)) break;
+    }
+  }
+  eShots = eShots.filter((s) => !s.dead);
+
+  for (const p of players) {
+    if (!hittable(p)) continue;
+    const hb = hitbox(p);
+    if (boss && boss.hp > 0 && overlap(hb, bossBox())) {
+      killPlayer(p);
       continue;
     }
     for (const a of aliens) {
       if (!a.alive) continue;
       const r = alienRect(a);
-      if (overlap(s, r)) {
-        s.dead = true;
-        hitAlien(a, r);
+      if (overlap(hb, r)) {
+        // Ramming: the Glorp dies too, whatever shell it had left.
+        a.alive = false;
+        explode(r.x + r.w / 2, r.y + r.h / 2, SPR.alienColors[a.type], 22);
+        killPlayer(p);
         break;
       }
     }
   }
-  pShots = pShots.filter((s) => !s.dead);
 
-  if (G.state !== 'play' || player.dead > 0 || player.inv > 0) return;
-  const hb = hitbox(player);
-
-  for (const s of eShots) {
-    if (player.grace > 0) break;
-    if (G.shield && shieldHit(s)) {
-      s.dead = true;
-      popShield(s.x + s.w / 2, s.y + s.h / 2);
-      continue;
-    }
-    if (overlap(s, hb)) {
-      // Only the shot that hit is used up; the others keep flying.
-      s.dead = true;
-      killPlayer();
-      break;
-    }
-  }
-  eShots = eShots.filter((s) => !s.dead);
-  if (player.dead > 0) return;
-  if (boss && overlap(hb, { x: boss.x + 8, y: boss.y + 8, w: boss.w - 16, h: boss.h - 12 })) {
-    killPlayer();
-    return;
-  }
-  for (const a of aliens) {
-    if (!a.alive) continue;
-    const r = alienRect(a);
-    if (overlap(hb, r)) {
-      // Ramming: the Glorp dies too, whatever shell it had left.
-      a.alive = false;
-      explode(r.x + r.w / 2, r.y + r.h / 2, SPR.alienColors[a.type], 22);
-      killPlayer();
-      return;
+  // Two fighters crashing into each other: both are lost (2 ships from the stock).
+  if (players.length === 2) {
+    const [a, b] = players;
+    if (hittable(a) && hittable(b) && overlap(hitbox(a), hitbox(b))) {
+      killPlayer(a);
+      killPlayer(b);
     }
   }
 }
 
-function hitAlien(a, r) {
+// A projectile meets fighter p: the shield takes it if there is one, else the fighter is
+// lost. Only that shot is used up; the others keep flying. Returns true if it hit.
+function shotHits(p, s) {
+  if (p.grace > 0) return false;
+  if (p.shield && shieldHit(p, s)) {
+    s.dead = true;
+    popShield(p, s.x + s.w / 2, s.y + s.h / 2);
+    return true;
+  }
+  if (overlap(s, hitbox(p))) {
+    s.dead = true;
+    killPlayer(p);
+    return true;
+  }
+  return false;
+}
+
+function hitAlien(a, r, shooter) {
   const cx = r.x + r.w / 2;
   const cy = r.y + r.h / 2;
   const color = SPR.alienColors[a.type];
-  G.score += POINTS[a.type];
+  shooter.score += POINTS[a.type];
   if (a.type > 0) {
     // The outer shell cracks off in big shards; a smaller Glorp is left inside.
     explode(cx, cy, color, 12, 110, 0.5);
-    for (let i = 0; i < 9; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const v = rand(60, 150);
-      particles.push({
-        x: cx + Math.cos(ang) * r.w * 0.35,
-        y: cy + Math.sin(ang) * r.h * 0.35,
-        vx: Math.cos(ang) * v,
-        vy: Math.sin(ang) * v,
-        life: rand(0.4, 0.75),
-        max: 0.75,
-        color,
-        size: 4,
-      });
-    }
+    shellShards(cx, cy, r.w, r.h, color);
     a.type -= 1;
     a.hit = 0.1;
   } else {
     a.alive = false;
     explode(cx, cy, color, 18);
     if (Math.random() < ALIEN_DROP_CHANCE) dropItem(cx, cy, ALIEN_DROPS);
+  }
+}
+
+function shellShards(cx, cy, w, h, color) {
+  emit('s', [cx, cy, w, h, color]);
+  for (let i = 0; i < 9; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const v = rand(60, 150);
+    particles.push({
+      x: cx + Math.cos(ang) * w * 0.35,
+      y: cy + Math.sin(ang) * h * 0.35,
+      vx: Math.cos(ang) * v,
+      vy: Math.sin(ang) * v,
+      life: rand(0.4, 0.75),
+      max: 0.75,
+      color,
+      size: 4,
+    });
   }
 }
 
@@ -802,76 +1274,93 @@ function dropItem(x, y, table) {
     }
     r -= p;
   }
-  items.push({ kind, x: clamp(x, ITEM_R + 4, W - ITEM_R - 4), y, t: Math.random() * 6 });
+  items.push({ kind, x: clamp(x, ITEM_R + 4, W - ITEM_R - 4), y, t: Math.random() * 6, id: nextId++ });
 }
 
 function updateItems(dt) {
-  const alive = player.dead <= 0 && player.boom <= 0;
-  const reach = { x: player.x - 2, y: player.y - 2, w: PW + 4, h: PH + 4 };
   for (const it of items) {
     it.t += dt;
     it.y += ITEM_FALL * dt;
     const box = { x: it.x - ITEM_R, y: it.y - ITEM_R, w: ITEM_R * 2, h: ITEM_R * 2 };
-    if (alive && overlap(box, reach)) {
-      it.dead = true;
-      collect(it);
+    // Whoever touches it first gets it.
+    for (const p of players) {
+      if (p.dead > 0 || p.boom > 0) continue;
+      if (overlap(box, { x: p.x - 2, y: p.y - 2, w: PW + 4, h: PH + 4 })) {
+        it.dead = true;
+        collect(p, it);
+        break;
+      }
     }
   }
   items = items.filter((it) => !it.dead && it.y - ITEM_R < H);
 }
 
-function popup(str, color) {
-  popups.push({ str, color, x: player.x + PW / 2, y: player.y - 8, t: 0 });
+function popup(p, str, color) {
+  popupAt(p.x + PW / 2, p.y - 8, str, color);
 }
 
-function collect(it) {
+function popupAt(x, y, str, color) {
+  emit('u', [x, y, str, color]);
+  popups.push({ str, color, x, y, t: 0 });
+}
+
+const FX = { x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt };
+
+function collect(p, it) {
   const color = ITEM_COLORS[it.kind];
   explode(it.x, it.y, color, 10, 90, 0.4);
   if (it.kind === 'shot') {
-    if (G.slots < MAX_SHOT_SLOTS) {
-      G.slots += 1;
-      popup(`+1 SHOT (${G.slots})`, color);
+    if (p.slots < MAX_SHOT_SLOTS) {
+      p.slots += 1;
+      popup(p, `+1 SHOT (${p.slots})`, color);
     } else {
-      G.score += 50;
-      popup('SHOTS MAX +50', color);
+      p.score += 50;
+      popup(p, 'SHOTS MAX +50', color);
     }
   } else if (it.kind === 'shield') {
-    if (!G.shield) {
-      G.shield = true;
-      shieldPop = null;
-      popup('SHIELD', color);
+    if (!p.shield) {
+      p.shield = true;
+      p.shieldPop = null;
+      popup(p, 'SHIELD', color);
     } else {
-      G.score += 50;
-      popup('+50', color);
+      p.score += 50;
+      popup(p, '+50', color);
     }
-  } else if (G.lives < MAX_LIVES) {
+  } else if (G.lives < maxLives()) {
     G.lives += 1;
-    popup('1UP', color);
+    popup(p, '1UP', color);
+    // A partner who was out of ships can come back with it.
+    for (const q of players) {
+      if (q.out && spareShips(q) > 0) {
+        q.out = false;
+        q.dead = 0.8;
+      }
+    }
   } else {
-    G.score += 200;
-    popup('+200', color);
+    p.score += 200;
+    popup(p, '+200', color);
   }
 }
 
-function shieldCenter() {
-  return [player.x + PW / 2, player.y + PH / 2 + 1];
+function shieldCenter(p) {
+  return [p.x + PW / 2, p.y + PH / 2 + 1];
 }
 
-function shieldHit(s) {
-  const [cx, cy] = shieldCenter();
+function shieldHit(p, s) {
+  const [cx, cy] = shieldCenter(p);
   const nx = clamp(cx, s.x, s.x + s.w);
   const ny = clamp(cy, s.y, s.y + s.h);
   return Math.hypot(nx - cx, ny - cy) < SHIELD_R;
 }
 
-// The shield takes the hit and ripples away from the point of impact.
-function popShield(hx, hy) {
-  const [cx, cy] = shieldCenter();
+// The shield takes the hit and tears apart from the point of impact.
+function popShield(p, hx, hy) {
+  const [cx, cy] = shieldCenter(p);
   const d = Math.hypot(hx - cx, hy - cy) || 1;
   const k = Math.min(1, SHIELD_R / d);
-  G.shield = false;
-  player.grace = 0.35;
-  shieldPop = { t: 0, hx: cx + (hx - cx) * k - player.x, hy: cy + (hy - cy) * k - player.y };
+  p.shield = false;
+  p.grace = 0.35;
+  p.shieldPop = { t: 0, hx: cx + (hx - cx) * k - p.x, hy: cy + (hy - cy) * k - p.y };
   explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#bfe6ff', 16, 150, 0.5);
   shake(3);
 }
@@ -881,41 +1370,48 @@ function overrun() {
   if (GOD_MODE) return;
   G.overrun = true;
   G.lives = 0;
-  if (player.dead <= 0) {
-    player.boom = PLAYER_BOOM;
-    player.boomT = 0;
-    addBlast(player.x + PW / 2, player.y + PH / 2, 18);
+  for (const p of players) {
+    if (p.dead <= 0) {
+      p.boom = PLAYER_BOOM;
+      p.boomT = 0;
+      addBlast(p.x + PW / 2, p.y + PH / 2, 18);
+    }
+    p.dead = Infinity;
+    p.out = true;
   }
-  player.dead = Infinity;
   shake(6);
   G.state = 'dying';
   G.timer = PLAYER_BOOM + 2.2;
 }
 
-function killPlayer() {
+function killPlayer(p) {
   if (GOD_MODE) return;
   // First a quick chain of fire balls over the fighter, then it breaks apart (see updatePlayer).
-  player.boom = PLAYER_BOOM;
-  player.boomT = 0;
-  addBlast(player.x + PW / 2, player.y + PH / 2, 18);
+  p.boom = PLAYER_BOOM;
+  p.boomT = 0;
+  addBlast(p.x + PW / 2, p.y + PH / 2, 18);
   shake(3);
   G.lives = Math.max(0, G.lives - 1);
   // Losing the fighter costs the shield and two of the bonus shot slots.
-  G.shield = false;
-  shieldPop = null;
-  G.slots = Math.max(START_SHOT_SLOTS, G.slots - 2);
-  if (G.lives <= 0) {
-    player.dead = Infinity;
+  p.shield = false;
+  p.shieldPop = null;
+  p.slots = Math.max(START_SHOT_SLOTS, p.slots - 2);
+  if (spareShips(p) > 0) {
+    p.dead = PLAYER_BOOM + 1.1;
+  } else {
+    // No ship left for this fighter (in co-op the partner may still be flying).
+    p.dead = Infinity;
+    p.out = true;
+  }
+  if (players.every((q) => q.out)) {
     G.state = 'dying';
     G.timer = PLAYER_BOOM + 2;
-  } else {
-    player.dead = PLAYER_BOOM + 1.1;
   }
 }
 
 function levelClear() {
   const bonus = 100 * G.level;
-  G.score += bonus;
+  for (const p of players) p.score += bonus;
   G.state = 'clear';
   G.timer = 2;
   G.banner = `LEVEL ${G.level} CLEAR`;
@@ -924,7 +1420,7 @@ function levelClear() {
 }
 
 function bossDefeated() {
-  G.score += 2000;
+  for (const p of players) p.score += 2000;
   G.state = 'bossdown';
   G.timer = 0;
   eShots = [];
@@ -977,7 +1473,7 @@ function draw() {
   drawAliens();
   drawBoss();
   drawItems();
-  drawPlayer();
+  drawPlayers();
   drawShots();
   drawParticles();
   drawLights();
@@ -1007,8 +1503,8 @@ function drawLights() {
 
   // Muzzle flashes: a soft glow with a small star-shaped glint
   for (const f of flashes) {
-    const o = f.owner === 'boss' ? boss : player;
-    if (!o || (f.owner === 'player' && player.dead > 0)) continue;
+    const o = f.owner === 'boss' ? boss : players[f.owner];
+    if (!o || (f.owner !== 'boss' && o.dead > 0)) continue;
     const x = o.x + (o.jx || 0) + f.ox;
     const y = o.y + f.oy;
     const k = 1 - f.t / f.max;
@@ -1091,29 +1587,34 @@ function drawBoss() {
   }
 }
 
-function drawPlayer() {
-  if (player.boom > 0) {
+function drawPlayers() {
+  for (const p of players) drawPlayer(p);
+}
+
+function drawPlayer(p) {
+  const img = p.idx ? SPR.player2 : SPR.player;
+  if (p.boom > 0) {
     // Burning and flickering while the blasts go off
-    ctx.drawImage(SPR.player, player.x, player.y, PW, PH);
-    drawGlint(SPR.player, player.x, player.y, PW, PH, Math.floor(G.time * 30) % 2 ? 0.45 : 0.1);
+    ctx.drawImage(img, p.x, p.y, PW, PH);
+    drawGlint(img, p.x, p.y, PW, PH, Math.floor(G.time * 30) % 2 ? 0.45 : 0.1);
     return;
   }
-  if (player.dead > 0) return;
-  if (player.inv > 0 && Math.floor(player.inv * 12) % 2 === 0) {
+  if (p.dead > 0) return;
+  if (p.inv > 0 && Math.floor(p.inv * 12) % 2 === 0) {
     // Blinking after a respawn: the ship flickers, the shield stays steady.
-    if (G.shield) drawShield();
+    if (p.shield) drawShield(p);
     return;
   }
   // Engine flame
   const fl = 4 + Math.random() * 5;
   ctx.fillStyle = '#ffb347';
-  ctx.fillRect(player.x + PW / 2 - 3, player.y + PH - 1, 6, fl);
+  ctx.fillRect(p.x + PW / 2 - 3, p.y + PH - 1, 6, fl);
   ctx.fillStyle = '#fff3c4';
-  ctx.fillRect(player.x + PW / 2 - 1, player.y + PH - 1, 2, fl * 0.6);
-  ctx.drawImage(SPR.player, player.x, player.y, PW, PH);
-  drawGlint(SPR.player, player.x, player.y, PW, PH, (player.glint / 0.09) * 0.55);
-  if (G.shield) drawShield();
-  if (shieldPop) drawShieldPop();
+  ctx.fillRect(p.x + PW / 2 - 1, p.y + PH - 1, 2, fl * 0.6);
+  ctx.drawImage(img, p.x, p.y, PW, PH);
+  drawGlint(img, p.x, p.y, PW, PH, (p.glint / 0.09) * 0.55);
+  if (p.shield) drawShield(p);
+  if (p.shieldPop) drawShieldPop(p);
 }
 
 // The shield is invisible most of the time. Every SHIELD_CYCLE seconds a flicker of
@@ -1155,8 +1656,8 @@ function waveLine(cx, cy, r, a0, a1, amp, k, phase, alphaAt, width, color, wob =
   }
 }
 
-function drawShield() {
-  const [cx, cy] = shieldCenter();
+function drawShield(p) {
+  const [cx, cy] = shieldCenter(p);
   const cycle = Math.floor(G.time / SHIELD_CYCLE);
   const u = (G.time / SHIELD_CYCLE - cycle) / SHIELD_SHOW;
   if (u >= 1) return; // the invisible part of the pulse
@@ -1181,11 +1682,11 @@ function drawShield() {
 
 // Hit: the waves tear right round the circle from the impact point, flicker violently,
 // swell outwards and fall apart.
-function drawShieldPop() {
-  const [cx, cy] = shieldCenter();
-  const p = shieldPop.t / SHIELD_POP;
-  const hx = player.x + shieldPop.hx;
-  const hy = player.y + shieldPop.hy;
+function drawShieldPop(pl) {
+  const [cx, cy] = shieldCenter(pl);
+  const p = pl.shieldPop.t / SHIELD_POP;
+  const hx = pl.x + pl.shieldPop.hx;
+  const hy = pl.y + pl.shieldPop.hy;
   const ha = Math.atan2(hy - cy, hx - cx);
   const spread = Math.PI * Math.min(1, p * 4); // how far round the tear has run
   const r = SHIELD_R * (1 + 0.3 * p);
@@ -1305,9 +1806,11 @@ function drawPopups() {
 
 function drawShots() {
   ctx.shadowBlur = 8;
-  ctx.shadowColor = '#7fd8ff';
-  ctx.fillStyle = '#e8fbff';
-  for (const s of pShots) ctx.fillRect(s.x, s.y, s.w, s.h);
+  for (const s of pShots) {
+    ctx.shadowColor = s.owner ? '#ffb347' : '#7fd8ff';
+    ctx.fillStyle = s.owner ? '#fff1dc' : '#e8fbff';
+    ctx.fillRect(s.x, s.y, s.w, s.h);
+  }
 
   for (const s of eShots) {
     if (s.kind === 'orb') {
@@ -1338,28 +1841,54 @@ function drawParticles() {
   ctx.globalAlpha = 1;
 }
 
+const pad5 = (n) => String(n).padStart(5, '0');
+
 function drawHud() {
-  text(`SCORE ${String(G.score).padStart(5, '0')}`, 14, 16, 16, '#ffffff', 'left');
+  const top = input.touch ? 44 : 0; // room for the pause button
   text(G.level === BOSS_LEVEL ? 'BOSS' : `LEVEL ${G.level}`, W / 2, 16, 16, '#8fe3ff');
-  text(`HI ${String(Math.max(G.hi, G.score)).padStart(5, '0')}`, W - 14 - (input.touch ? 44 : 0), 16, 16, '#ffe66b', 'right');
-  // Lives as little ships, bottom-left
-  for (let i = 0; i < G.lives; i++) {
-    ctx.drawImage(SPR.player, 12 + i * 24, H - 18, 20, 14);
-  }
-  // Shot slots, bottom-right: lit = ready to fire, dim = shot still in flight
-  const slotsX = W - 14 - G.slots * 10;
-  text('SHOTS', slotsX - 8, H - 12, 12, '#9aa4c8', 'right');
-  for (let i = 0; i < G.slots; i++) {
-    const ready = i < G.slots - pShots.length;
-    ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
-    if (ready) {
-      ctx.shadowColor = '#7fd8ff';
-      ctx.shadowBlur = 6;
+  if (G.coop) {
+    // Each player's score on their own side, in their fighter's colour
+    const [a, b] = players;
+    text(`${a.name} ${pad5(a.score)}`, 14, 16, 16, PLAYER_COLORS[0], 'left');
+    text(`${b.name} ${pad5(b.score)}`, W - 14 - top, 16, 16, PLAYER_COLORS[1], 'right');
+    // Shared ships in the middle at the bottom, each player's shot slots at their side
+    const lw = G.lives * 24;
+    for (let i = 0; i < G.lives; i++) {
+      ctx.drawImage(SPR.player, W / 2 - lw / 2 + i * 24 + 2, H - 18, 20, 14);
     }
-    ctx.fillRect(slotsX + i * 10, H - 20, 4, 14);
-    ctx.shadowBlur = 0;
+    drawSlots(a, 14, 'left');
+    drawSlots(b, W - 14, 'right');
+  } else {
+    const me = players[0];
+    text(`SCORE ${pad5(me.score)}`, 14, 16, 16, '#ffffff', 'left');
+    text(`HI ${pad5(Math.max(G.hi, me.score))}`, W - 14 - top, 16, 16, '#ffe66b', 'right');
+    // Lives as little ships, bottom-left
+    for (let i = 0; i < G.lives; i++) {
+      ctx.drawImage(SPR.player, 12 + i * 24, H - 18, 20, 14);
+    }
+    drawSlots(me, W - 14, 'right');
   }
   if (IS_DEV) drawDevTag();
+}
+
+// Shot slots: lit = ready to fire, dim = shot still in flight
+function drawSlots(p, edge, side) {
+  const inFlight = pShots.filter((s) => s.owner === p.idx).length;
+  const width = p.slots * 10;
+  const x0 = side === 'right' ? edge - width : edge + 52;
+  if (side === 'right') text('SHOTS', x0 - 8, H - 12, 12, '#9aa4c8', 'right');
+  else text('SHOTS', edge, H - 12, 12, '#9aa4c8', 'left');
+  const glow = PLAYER_COLORS[p.idx];
+  for (let i = 0; i < p.slots; i++) {
+    const ready = i < p.slots - inFlight;
+    ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
+    if (ready) {
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = 6;
+    }
+    ctx.fillRect(x0 + i * 10, H - 20, 4, 14);
+    ctx.shadowBlur = 0;
+  }
 }
 
 function drawDevTag() {
@@ -1386,23 +1915,37 @@ function drawOverlay() {
     text(G.banner, W / 2, H / 2 - 14, 40, color, 'center', 16);
     text(G.subBanner, W / 2, H / 2 + 26, 16, '#ffffff');
   } else if (G.state === 'dying') {
-    text(G.overrun ? 'THE GLORPS HAVE LANDED' : 'YOUR FIGHTER IS DOWN', W / 2, H / 2, 26, '#ff4d4d', 'center', 12);
+    const down = G.coop ? 'BOTH FIGHTERS ARE DOWN' : 'YOUR FIGHTER IS DOWN';
+    text(G.overrun ? 'THE GLORPS HAVE LANDED' : down, W / 2, H / 2, 26, '#ff4d4d', 'center', 12);
   } else if (G.state === 'gameover') {
     dim(0.55);
     text('GAME OVER', W / 2, H / 2 - 50, 48, '#ff4d4d', 'center', 18);
-    text(`Score ${G.score}   Best ${G.hi}`, W / 2, H / 2 + 6, 18, '#ffffff');
+    text(scoreLine(), W / 2, H / 2 + 6, 18, '#ffffff');
     if (G.menuLock <= 0 && Math.floor(G.time * 2) % 2 === 0) {
       text(input.touch ? 'TAP TO PLAY AGAIN' : 'PRESS ENTER TO PLAY AGAIN', W / 2, H / 2 + 56, 18, '#ffe66b');
+    }
+  } else if (G.state === 'netlost') {
+    dim(0.6);
+    text('ONLINE GAME OVER', W / 2, H / 2 - 60, 40, '#ffc56b', 'center', 16);
+    text(netMsg, W / 2, H / 2 - 12, 16, '#ffffff');
+    text(scoreLine(), W / 2, H / 2 + 20, 16, '#8fe3ff');
+    if (G.menuLock <= 0 && Math.floor(G.time * 2) % 2 === 0) {
+      text(input.touch ? 'TAP TO CONTINUE' : 'PRESS ENTER TO CONTINUE', W / 2, H / 2 + 66, 18, '#ffe66b');
     }
   } else if (G.state === 'victory') {
     dim(0.45);
     text('VICTORY!', W / 2, H / 2 - 60, 52, '#ffe66b', 'center', 20);
     text('The Hive Warden is gone. The outpost is safe.', W / 2, H / 2 - 8, 16, '#ffffff');
-    text(`Final score ${G.score}   Best ${G.hi}`, W / 2, H / 2 + 22, 18, '#8fe3ff');
+    text(scoreLine('Final score'), W / 2, H / 2 + 22, 18, '#8fe3ff');
     if (G.menuLock <= 0 && Math.floor(G.time * 2) % 2 === 0) {
       text(input.touch ? 'TAP TO PLAY AGAIN' : 'PRESS ENTER TO PLAY AGAIN', W / 2, H / 2 + 70, 18, '#ffe66b');
     }
   }
+}
+
+function scoreLine(label = 'Score') {
+  if (G.coop) return players.map((p) => `${p.name} ${p.score}`).join('    ');
+  return `${label} ${players[0].score}   Best ${G.hi}`;
 }
 
 function drawTitle() {
@@ -1426,31 +1969,41 @@ function drawTitle() {
   const controls = input.touch
     ? 'Left thumb: move   -   Right thumb: fire'
     : 'Arrow keys: move   -   Space: fire   -   P: pause';
-  text(controls, W / 2, 312, 15, '#9aa4c8');
+  text(controls, W / 2, 300, 15, '#9aa4c8');
 
   if (Math.floor(G.time * 2) % 2 === 0) {
-    text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 360, 22, '#ffe66b', 'center', 10);
+    text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 330, 22, '#ffe66b', 'center', 10);
   }
-  if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 400, 15, '#ffe66b');
+  if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 360, 15, '#ffe66b');
   text(VERSION === 'local' ? 'local build' : `v${VERSION}`, W - 12, H - 12, 12, '#6c7598', 'right');
   if (IS_DEV) drawDevTag();
   if (input.touch && !document.documentElement.requestFullscreen) {
-    text('Tip: "Add to Home Screen" plays it fullscreen', W / 2, 428, 13, '#6c7598');
+    text('Tip: "Add to Home Screen" plays it fullscreen', 12, H - 12, 12, '#6c7598', 'left');
   }
 }
 
 // ---------------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------------
-resetPlayer();
+players = [makePlayer(0, '')];
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(1 / 30, (now - last) / 1000);
   last = now;
   pollInput();
-  // On phones the game waits while the screen is held upright.
+  if (G.coop && LOCAL2) {
+    players[0].in = keyInput('wasd');
+    players[1].in = keyInput('arrows');
+  } else if (players[0]) {
+    players[0].in = input;
+  }
+  // On phones the game waits while the screen is held upright (offline only: online the
+  // game goes on).
   const portrait = input.touch && innerHeight > innerWidth;
-  if (!portrait) update(dt);
+  if (NET?.role === 'guest') guestUpdate(dt);
+  else if (!portrait || NET) update(dt);
+  if (NET?.role === 'host') hostSend(dt);
+  syncOnlineButton();
   draw();
   requestAnimationFrame(frame);
 }

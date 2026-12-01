@@ -99,6 +99,75 @@ body.touch #controls { display: block; }
   z-index: 2;
 }
 
+/* ---------- online co-op ---------- */
+#online-btn {
+  position: fixed;
+  left: 50%;
+  bottom: 5%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 10px 18px;
+  border-radius: 8px;
+  border: 2px solid rgba(255, 197, 107, 0.8);
+  background: rgba(40, 24, 6, 0.75);
+  color: #ffc56b;
+  font: bold 16px ui-monospace, "Courier New", monospace;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+#online-btn:hover { background: rgba(80, 48, 12, 0.85); }
+
+#lobby {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 6, 15, 0.7);
+  touch-action: auto;
+}
+#lobby[hidden], #online-btn[hidden] { display: none; }
+#lobby form {
+  width: min(420px, 86vw);
+  padding: 18px 22px;
+  border-radius: 12px;
+  border: 2px solid rgba(143, 227, 255, 0.5);
+  background: #0b0e22;
+  color: #dfe8ff;
+  font: 15px ui-monospace, "Courier New", monospace;
+  text-align: center;
+}
+#lobby h2 { margin: 0 0 8px; color: #ffc56b; font-size: 20px; letter-spacing: 1px; }
+#lobby p { margin: 0 0 12px; line-height: 1.4; }
+#lobby input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border-radius: 6px;
+  border: 2px solid rgba(143, 227, 255, 0.5);
+  background: #05060f;
+  color: #fff;
+  font: bold 18px ui-monospace, "Courier New", monospace;
+  text-align: center;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#lobby input[hidden] { display: none; }
+.lobby-buttons { display: flex; gap: 10px; margin-top: 14px; }
+.lobby-buttons button {
+  flex: 1;
+  padding: 10px;
+  border-radius: 6px;
+  border: 2px solid rgba(143, 227, 255, 0.6);
+  background: #12183a;
+  color: #8fe3ff;
+  font: bold 15px ui-monospace, "Courier New", monospace;
+  cursor: pointer;
+}
+#lobby-go { border-color: #ffc56b; color: #ffc56b; }
+.lobby-buttons button[hidden] { display: none; }
+
 /* ---------- portrait warning (phones only) ---------- */
 #rotate {
   display: none;

@@ -67,6 +67,18 @@
   successful upload (happened twice in a row). The workflow now retries the deploy after 30s and 60s.
 - Getting hit (2026-12-01, user's bug report): only the shot that hit disappears; other enemy shots keep
   flying (they used to be wiped). The boss keeps moving (without firing) while the fighter explodes.
+- Online co-op (issue #3, branch feature/3-coop, 2026-12-01, user's design): WebRTC peer to peer; the
+  user chose WebRTC over a WebSocket relay. Rules: whole-screen flying in co-op; 5 shared ships (max 8);
+  score per player (no best score in co-op); items to whoever touches them; friendly fire costs a life (my
+  default); fighter-fighter crash = 2 ships; on disconnect the other player is told and the game ends.
+  Boss level included (my default). Architecture: the first player in the queue is the host and runs the
+  simulation; it sends snapshots at 30 Hz on an unreliable channel plus effect events on a reliable one.
+  The guest flies its own fighter locally (sends input + position), renders host state 80 ms behind with
+  interpolation, and plays effects when due. `?local2` = two players on one keyboard for testing rules.
+  Server: `server/signal.js` (Bun, queue + SDP/ICE relay, TURN credentials), behind Caddy on
+  89-22-233-7.sslip.io (Let's Encrypt via sslip.io, no domain needed), coturn as TURN. The agent has no
+  sudo: `server/setup-vps.sh` is the user's one-time sudo setup; `server/deploy.sh` runs the server as a
+  systemd user service. Headless E2E test: bun + node-datachannel polyfill (scratchpad only).
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
