@@ -22,7 +22,12 @@
 - 2026-12-01: classic shot slots (user's idea): max 4 player shots on screen, fired alternately from the
   left and right wing tips; a slot frees when the shot hits or leaves the screen (cooldown 0.12s).
   Slots shown bottom-right as SHOTS pips. User is fine with this making the game easier.
-  Player shot speed lowered 540 -> 420 px/s (user, to rebalance difficulty).
+  Player shot speed lowered 540 -> 420 -> 340 px/s, boss shots x0.85 (user, to rebalance difficulty).
+
+- Versioning (user's scheme, 2026-12-01): `<major>.<minor>`. Major = number in `VERSION` (now 0); the
+  user decides when it changes. Minor = non-merge commits since the last commit that changed `VERSION`
+  (or since repo start while it was never changed). The Pages workflow writes it into `js/version.js`
+  at deploy; the committed file says 'local'. Shown bottom-right on the title screen.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
