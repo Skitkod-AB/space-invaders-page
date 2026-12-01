@@ -122,21 +122,43 @@ function drawPlayer(g, w, h, pal = PLAYER_PALETTES[0]) {
 // ---------------------------------------------------------------------------
 // Glorp alien (33 x 27): a one-eyed jelly with a scalloped skirt and tentacles.
 // ---------------------------------------------------------------------------
-function drawGlorp(g, w, h, color, frame) {
-  const cx = w / 2;
+// `phase` (0..1) is the point in the swimming cycle: a wave runs down each tentacle,
+// each one a little out of step with its neighbours, and the skirt breathes along.
+const GLORP_FRAMES = 12;
 
-  // Tentacles (behind the body), swaying between the two frames
+function drawGlorp(g, w, h, color, phase) {
+  const cx = w / 2;
+  const TAU = Math.PI * 2;
+
+  // Tentacles (behind the body): tapered strokes that wave from root to tip
   g.lineCap = 'round';
   g.strokeStyle = shade(color, -0.25);
-  g.lineWidth = 2.2;
-  const sway = frame ? 2.2 : -2.2;
-  for (const x of [7, 13, 20, 26]) {
-    const dir = x < cx ? -1 : 1;
-    g.beginPath();
-    g.moveTo(x, 16);
-    g.bezierCurveTo(x + sway, 20, x - sway + dir * 1.5, 22.5, x + sway * 0.6 + dir * 2, h - 1.5);
-    g.stroke();
-  }
+  const roots = [7, 13, 20, 26];
+  roots.forEach((x0, i) => {
+    const dir = x0 < cx ? -1 : 1;
+    const off = [0.0, 0.55, 0.3, 0.85][i] * TAU;
+    const len = (h - 17.5) * (1 - 0.07 * Math.sin(TAU * phase + off)); // stretch and curl
+    const pts = [];
+    for (let k = 0; k <= 10; k++) {
+      const t = k / 10;
+      const wave = Math.sin(TAU * phase + off - t * 4.2) * (0.6 + 2.6 * t); // tip moves the most
+      pts.push([x0 + dir * 2.2 * t + wave, 16 + len * t]);
+    }
+    for (let k = 1; k < pts.length; k++) {
+      g.lineWidth = 2.8 - 1.6 * (k / pts.length);
+      g.beginPath();
+      g.moveTo(pts[k - 1][0], pts[k - 1][1]);
+      g.lineTo(pts[k][0], pts[k][1]);
+      g.stroke();
+    }
+  });
+
+  // The body squashes and stretches a touch as it swims
+  const breathe = Math.sin(TAU * phase);
+  g.save();
+  g.translate(cx, 14);
+  g.scale(1 + 0.025 * breathe, 1 - 0.035 * breathe);
+  g.translate(-cx, -14);
 
   // Body: dome with a wavy lower edge
   g.beginPath();
@@ -176,6 +198,7 @@ function drawGlorp(g, w, h, color, frame) {
   g.beginPath();
   g.arc(cx - 1.6, 8, 1.1, 0, Math.PI * 2);
   g.fill();
+  g.restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -291,9 +314,9 @@ export function buildVectorSprites(sizes, res) {
   // Each type is rendered at its own (bigger) size so it stays sharp.
   const alienFrames = GLORP_COLORS.map((color, t) => {
     const k = sizes.alienScale ? sizes.alienScale[t] : 1;
-    return [0, 1].map((f) => make(alien.w * k, alien.h * k, res, (g) => {
+    return Array.from({ length: GLORP_FRAMES }, (_, f) => make(alien.w * k, alien.h * k, res, (g) => {
       g.scale(k, k);
-      drawGlorp(g, alien.w, alien.h, color, f);
+      drawGlorp(g, alien.w, alien.h, color, f / GLORP_FRAMES);
     }));
   });
   const bossImg = make(boss.w, boss.h, res, drawBoss);

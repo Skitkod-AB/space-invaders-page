@@ -1555,7 +1555,9 @@ function drawLights() {
 
 function drawAliens() {
   if (!aliens.length) return;
-  const frame = Math.floor(form.anim) % 2;
+  // One swimming cycle lasts 3 units of form.anim, whatever the number of frames.
+  const frames = SPR.alien[0].length;
+  const frame = Math.floor(((form.anim % 3) / 3) * frames) % frames;
   for (const a of aliens) {
     if (!a.alive) continue;
     const r = alienRect(a);
@@ -1954,7 +1956,8 @@ function drawTitle() {
   text('Hold the outpost against the Glorp swarm', W / 2, 140, 16, '#ffffff');
 
   // Points table
-  const frame = Math.floor(G.time * 2) % 2;
+  const frames = SPR.alien[0].length;
+  const frame = Math.floor(((G.time % 1) / 1) * frames) % frames;
   for (let t = 2; t >= 0; t--) {
     const y = 172 + (2 - t) * 38;
     const k = ALIEN_SCALE[t];
