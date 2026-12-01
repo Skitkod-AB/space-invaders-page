@@ -282,7 +282,14 @@ function drawBoss(g, w, h) {
 
 export function buildVectorSprites(sizes, res) {
   const { player, alien, boss } = sizes;
-  const alienFrames = GLORP_COLORS.map((color) => [0, 1].map((f) => make(alien.w, alien.h, res, (g, w, h) => drawGlorp(g, w, h, color, f))));
+  // Each type is rendered at its own (bigger) size so it stays sharp.
+  const alienFrames = GLORP_COLORS.map((color, t) => {
+    const k = sizes.alienScale ? sizes.alienScale[t] : 1;
+    return [0, 1].map((f) => make(alien.w * k, alien.h * k, res, (g) => {
+      g.scale(k, k);
+      drawGlorp(g, alien.w, alien.h, color, f);
+    }));
+  });
   const bossImg = make(boss.w, boss.h, res, drawBoss);
   return {
     player: make(player.w, player.h, res, drawPlayer),

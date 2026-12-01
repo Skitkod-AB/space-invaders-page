@@ -44,6 +44,7 @@ const BH = SIZE.boss.h * B_PX;
 const SPRITE_SIZES = {
   player: { w: PW, h: PH },
   alien: { w: AW, h: AH },
+  alienScale: [1, 1.12, 1.24],
   boss: { w: BW, h: BH },
 };
 addEventListener('resize', resize);
@@ -51,7 +52,8 @@ resize();
 
 const SX = 50; // alien grid spacing
 const SY = 38;
-const PY_MIN = H - 100; // player can move up and down inside this band
+const PY_MIN = H / 2; // the fighter can move anywhere in the bottom half
+const GROUND = H - 4; // a Glorp touching this line means game over
 const PY_MAX = H - 12 - PH;
 const PLAYER_SPEED = 290;
 // Classic shot "slots": at most 4 of your shots exist at once. A slot frees up when
@@ -68,15 +70,19 @@ const MAX_LIVES = 5;
 
 // Levels 1-5: alien waves. Level 6 is the boss.
 const LEVELS = [
-  { rows: 3, cols: 6, speed: 30, fireEvery: 1.7, shotSpeed: 160, maxShots: 2, drop: 12 },
-  { rows: 3, cols: 8, speed: 36, fireEvery: 1.4, shotSpeed: 175, maxShots: 3, drop: 12 },
-  { rows: 4, cols: 8, speed: 42, fireEvery: 1.2, shotSpeed: 190, maxShots: 3, drop: 13 },
-  { rows: 4, cols: 9, speed: 48, fireEvery: 1.0, shotSpeed: 205, maxShots: 4, drop: 14 },
-  { rows: 5, cols: 9, speed: 54, fireEvery: 0.85, shotSpeed: 220, maxShots: 5, drop: 14 },
+  // types: one per row, top to bottom. 0 = green (1 hit), 1 = yellow (2 hits), 2 = purple (3 hits)
+  { rows: 3, cols: 6, types: [1, 0, 0], speed: 33, fireEvery: 1.7, shotSpeed: 160, maxShots: 2, drop: 16 },
+  { rows: 3, cols: 8, types: [2, 1, 0], speed: 39, fireEvery: 1.4, shotSpeed: 175, maxShots: 3, drop: 17 },
+  { rows: 4, cols: 8, types: [2, 1, 0, 0], speed: 45, fireEvery: 1.2, shotSpeed: 190, maxShots: 3, drop: 18 },
+  { rows: 4, cols: 9, types: [2, 1, 1, 0], speed: 51, fireEvery: 1.0, shotSpeed: 205, maxShots: 4, drop: 19 },
+  { rows: 5, cols: 9, types: [2, 2, 1, 0, 0], speed: 57, fireEvery: 0.85, shotSpeed: 220, maxShots: 5, drop: 20 },
 ];
 const BOSS_LEVEL = LEVELS.length + 1;
-const ROW_TYPES = { 3: [2, 1, 0], 4: [2, 1, 0, 0], 5: [2, 1, 1, 0, 0] };
+// Points for breaking each layer: a purple Glorp is worth 30 + 20 + 10 in total.
 const POINTS = [10, 20, 30];
+// Tougher Glorps are a bit bigger. A hit cracks off the outer shell and the Glorp
+// shrinks to the next type down: purple -> yellow -> green -> gone.
+const ALIEN_SCALE = SPRITE_SIZES.alienScale;
 const BOSS_HP = 60;
 const BOSS_SHOT_SCALE = 0.85; // boss shots are 15% slower than originally tuned, easier to dodge
 
@@ -149,6 +155,7 @@ function resetPlayer() {
 function newGame() {
   G.score = 0;
   G.lives = START_LIVES;
+  G.overrun = false;
   G.paused = false;
   particles = [];
   startLevel(START_LEVEL);
@@ -197,11 +204,10 @@ function startLevel(n) {
   const L = LEVELS[n - 1];
   G.banner = `LEVEL ${n}`;
   G.subBanner = ['Easy does it', 'They brought friends', 'Getting crowded', 'Faster now', 'The last wave'][n - 1];
-  const types = ROW_TYPES[L.rows];
   for (let row = 0; row < L.rows; row++) {
     for (let col = 0; col < L.cols; col++) {
-      const type = types[row];
-      aliens.push({ row, col, type, alive: true });
+      const type = L.types[row];
+      aliens.push({ row, col, type, alive: true, hit: 0 });
     }
   }
   const gridW = (L.cols - 1) * SX + AW;
@@ -432,7 +438,10 @@ function updateShots(dt) {
 }
 
 function alienRect(a) {
-  return { x: form.x + a.col * SX, y: form.y + a.row * SY, w: AW, h: AH };
+  const k = ALIEN_SCALE[a.type];
+  const w = AW * k;
+  const h = AH * k;
+  return { x: form.x + a.col * SX + (AW - w) / 2, y: form.y + a.row * SY + (AH - h) / 2, w, h };
 }
 
 function updateAliens(dt, canFire = true) {
@@ -452,8 +461,9 @@ function updateAliens(dt, canFire = true) {
   for (const a of alive) {
     const r = alienRect(a);
     minX = Math.min(minX, r.x);
-    maxX = Math.max(maxX, r.x + AW);
-    maxY = Math.max(maxY, r.y + AH);
+    maxX = Math.max(maxX, r.x + r.w);
+    maxY = Math.max(maxY, r.y + r.h);
+    a.hit = Math.max(0, a.hit - dt);
   }
   if (form.dir > 0 && maxX > W - 14) {
     form.x -= maxX - (W - 14);
@@ -467,10 +477,9 @@ function updateAliens(dt, canFire = true) {
 
   if (!canFire) return;
 
-  // Reaching the player's zone means the outpost is overrun.
-  if (maxY >= PY_MIN) {
-    G.lives = 0;
-    killPlayer();
+  // A Glorp reaching the ground ends the game, no matter how many lives are left.
+  if (maxY >= GROUND) {
+    overrun();
     return;
   }
 
@@ -490,14 +499,15 @@ function updateAliens(dt, canFire = true) {
     if (Math.random() < 0.4) {
       const px = player.x + PW / 2;
       shooter = shooters.reduce((best, a) => {
-        const d = Math.abs(alienRect(a).x + AW / 2 - px);
+        const ar = alienRect(a);
+        const d = Math.abs(ar.x + ar.w / 2 - px);
         return !best || d < best.d ? { a, d } : best;
       }, null).a;
     } else {
       shooter = shooters[Math.floor(Math.random() * shooters.length)];
     }
     const r = alienRect(shooter);
-    eShots.push({ x: r.x + AW / 2 - 2, y: r.y + AH - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig' });
+    eShots.push({ x: r.x + r.w / 2 - 2, y: r.y + r.h - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig' });
   }
 }
 
@@ -649,10 +659,8 @@ function collide() {
       if (!a.alive) continue;
       const r = alienRect(a);
       if (overlap(s, r)) {
-        a.alive = false;
         s.dead = true;
-        G.score += POINTS[a.type];
-        explode(r.x + AW / 2, r.y + AH / 2, SPR.alienColors[a.type], 18);
+        hitAlien(a, r);
         break;
       }
     }
@@ -673,11 +681,63 @@ function collide() {
     return;
   }
   for (const a of aliens) {
-    if (a.alive && overlap(hb, alienRect(a))) {
+    if (!a.alive) continue;
+    const r = alienRect(a);
+    if (overlap(hb, r)) {
+      // Ramming: the Glorp dies too, whatever shell it had left.
+      a.alive = false;
+      explode(r.x + r.w / 2, r.y + r.h / 2, SPR.alienColors[a.type], 22);
       killPlayer();
       return;
     }
   }
+}
+
+function hitAlien(a, r) {
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h / 2;
+  const color = SPR.alienColors[a.type];
+  G.score += POINTS[a.type];
+  if (a.type > 0) {
+    // The outer shell cracks off in big shards; a smaller Glorp is left inside.
+    explode(cx, cy, color, 12, 110, 0.5);
+    for (let i = 0; i < 9; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const v = rand(60, 150);
+      particles.push({
+        x: cx + Math.cos(ang) * r.w * 0.35,
+        y: cy + Math.sin(ang) * r.h * 0.35,
+        vx: Math.cos(ang) * v,
+        vy: Math.sin(ang) * v,
+        life: rand(0.4, 0.75),
+        max: 0.75,
+        color,
+        size: 4,
+      });
+    }
+    a.type -= 1;
+    a.hit = 0.1;
+  } else {
+    a.alive = false;
+    explode(cx, cy, color, 18);
+  }
+}
+
+// A Glorp touched the ground: game over straight away.
+function overrun() {
+  if (GOD_MODE) return;
+  G.overrun = true;
+  G.lives = 0;
+  if (player.dead <= 0) {
+    player.boom = PLAYER_BOOM;
+    player.boomT = 0;
+    addBlast(player.x + PW / 2, player.y + PH / 2, 18);
+  }
+  player.dead = Infinity;
+  eShots = [];
+  shake(6);
+  G.state = 'dying';
+  G.timer = PLAYER_BOOM + 2.2;
 }
 
 function killPlayer() {
@@ -846,7 +906,9 @@ function drawAliens() {
   for (const a of aliens) {
     if (!a.alive) continue;
     const r = alienRect(a);
-    ctx.drawImage(SPR.alien[a.type][frame], r.x, r.y, AW, AH);
+    const img = SPR.alien[a.type][frame];
+    ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    if (a.hit > 0) drawGlint(img, r.x, r.y, r.w, r.h, (a.hit / 0.1) * 0.8);
   }
 }
 
@@ -974,7 +1036,7 @@ function drawOverlay() {
     text(G.banner, W / 2, H / 2 - 14, 40, color, 'center', 16);
     text(G.subBanner, W / 2, H / 2 + 26, 16, '#ffffff');
   } else if (G.state === 'dying') {
-    text('YOUR FIGHTER IS DOWN', W / 2, H / 2, 26, '#ff4d4d', 'center', 12);
+    text(G.overrun ? 'THE GLORPS HAVE LANDED' : 'YOUR FIGHTER IS DOWN', W / 2, H / 2, 26, '#ff4d4d', 'center', 12);
   } else if (G.state === 'gameover') {
     dim(0.55);
     text('GAME OVER', W / 2, H / 2 - 50, 48, '#ff4d4d', 'center', 18);
@@ -1001,9 +1063,12 @@ function drawTitle() {
   // Points table
   const frame = Math.floor(G.time * 2) % 2;
   for (let t = 2; t >= 0; t--) {
-    const y = 172 + (2 - t) * 36;
-    ctx.drawImage(SPR.alien[t][frame], W / 2 - 90, y, AW, AH);
-    text(`= ${POINTS[t]} pts`, W / 2 - 40, y + AH / 2, 16, SPR.alienColors[t], 'left');
+    const y = 172 + (2 - t) * 38;
+    const k = ALIEN_SCALE[t];
+    ctx.drawImage(SPR.alien[t][frame], W / 2 - 150 + (AW - AW * k) / 2, y + (AH - AH * k) / 2, AW * k, AH * k);
+    const total = POINTS.slice(0, t + 1).reduce((x, y2) => x + y2, 0);
+    const hits = `${t + 1} hit${t ? 's' : ' '}`;
+    text(`${hits}  ${String(total).padStart(2)} pts`, W / 2 - 104, y + AH / 2, 16, SPR.alienColors[t], 'left');
   }
   ctx.drawImage(SPR.boss, W / 2 + 90, 184, BW * 0.6, BH * 0.6);
   text('boss: level 6', W / 2 + 90 + (BW * 0.6) / 2, 236, 13, '#b04cff');
