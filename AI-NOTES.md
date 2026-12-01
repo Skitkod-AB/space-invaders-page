@@ -19,8 +19,9 @@
   The `github-pages` environment allows deploys from `master` and `dev`.
 - Test flags: `?level=N`, `?god`. Headless bot smoke test was run with bun (DOM stubs, not in repo).
 
-- 2026-12-01: user asked for classic shot slots: max 2 player shots on screen, a slot frees when the
-  shot hits or leaves the screen (cooldown only 0.1s). Slots shown bottom-right as SHOTS pips.
+- 2026-12-01: classic shot slots (user's idea): max 4 player shots on screen, fired alternately from the
+  left and right wing tips; a slot frees when the shot hits or leaves the screen (cooldown 0.12s).
+  Slots shown bottom-right as SHOTS pips. User is fine with this making the game easier.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).

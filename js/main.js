@@ -42,11 +42,14 @@ const SY = 38;
 const PY_MIN = H - 100; // player can move up and down inside this band
 const PY_MAX = H - 12 - PH;
 const PLAYER_SPEED = 290;
-// Classic shot "slots": at most 2 of your shots exist at once. A slot frees up when
-// its shot hits something or leaves the screen. The tiny cooldown only keeps a held
-// fire button from releasing both shots in the same instant.
-const MAX_PLAYER_SHOTS = 2;
-const FIRE_COOLDOWN = 0.1;
+// Classic shot "slots": at most 4 of your shots exist at once. A slot frees up when
+// its shot hits something or leaves the screen. Shots alternate between the left and
+// right wing tips. The short cooldown keeps a held fire button from emptying all
+// slots in the same instant.
+const MAX_PLAYER_SHOTS = 4;
+const FIRE_COOLDOWN = 0.12;
+const WING_TIPS = [1.5 * P_PX, (SIZE.player.w - 1.5) * P_PX]; // centre of the wing-tip columns
+const WING_TOP = 5 * P_PX; // first row of the wing tips
 const START_LIVES = 3;
 const MAX_LIVES = 5;
 
@@ -116,6 +119,7 @@ function resetPlayer() {
     w: PW,
     h: PH,
     cool: 0,
+    wing: 0, // 0 = left wing fires next, 1 = right
     inv: 0,
     dead: 0,
   };
@@ -310,7 +314,9 @@ function updatePlayer(dt, canFire) {
   player.cool -= dt;
 
   if (canFire && input.fire && player.cool <= 0 && pShots.length < MAX_PLAYER_SHOTS) {
-    pShots.push({ x: player.x + PW / 2 - 1.5, y: player.y - 8, w: 3, h: 11, vy: -540 });
+    const tipX = player.x + WING_TIPS[player.wing];
+    pShots.push({ x: tipX - 1.5, y: player.y + WING_TOP - 10, w: 3, h: 11, vy: -540 });
+    player.wing = 1 - player.wing;
     player.cool = FIRE_COOLDOWN;
   }
 }
@@ -707,7 +713,8 @@ function drawHud() {
     ctx.drawImage(SPR.player, 12 + i * 24, H - 18, 20, 14);
   }
   // Shot slots, bottom-right: lit = ready to fire, dim = shot still in flight
-  text('SHOTS', W - 44, H - 12, 12, '#9aa4c8', 'right');
+  const slotsX = W - 14 - MAX_PLAYER_SHOTS * 10;
+  text('SHOTS', slotsX - 8, H - 12, 12, '#9aa4c8', 'right');
   for (let i = 0; i < MAX_PLAYER_SHOTS; i++) {
     const ready = i < MAX_PLAYER_SHOTS - pShots.length;
     ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
@@ -715,7 +722,7 @@ function drawHud() {
       ctx.shadowColor = '#7fd8ff';
       ctx.shadowBlur = 6;
     }
-    ctx.fillRect(W - 34 + i * 12, H - 20, 4, 14);
+    ctx.fillRect(slotsX + i * 10, H - 20, 4, 14);
     ctx.shadowBlur = 0;
   }
   if (IS_DEV) drawDevTag();
