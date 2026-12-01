@@ -45,5 +45,12 @@
   Bigger drop steps (16-20) and slightly faster sideways speed. Fighter can move in the whole bottom half.
   A Glorp touching the ground = instant game over ("THE GLORPS HAVE LANDED"); ramming kills the Glorp too.
 
+- Swarm turns (2026-12-01): smooth U-turn at the edges (cosine ease of sideways speed + eased drop),
+  started early so the curve ends at the edge. No more sharp step down.
+- Caching (2026-12-01): GitHub Pages sends max-age=600 and allows no custom headers; cache meta tags are
+  ignored by browsers. So the Pages workflow appends `?v=<commit>` to the script/style URLs and module
+  imports (all imports must get the same suffix), and `sw.js` (service worker) re-checks index.html on
+  every navigation with `cache: 'no-cache'`. Registered only on https.
+
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
