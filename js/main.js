@@ -56,11 +56,11 @@ const PY_MIN = H / 2; // the fighter can move anywhere in the bottom half
 const GROUND = H - 4; // a Glorp touching this line means game over
 const PY_MAX = H - 12 - PH;
 const PLAYER_SPEED = 290;
-// Classic shot "slots": at most 4 of your shots exist at once. A slot frees up when
+// Classic shot "slots": at most 2 of your shots exist at once. A slot frees up when
 // its shot hits something or leaves the screen. Shots alternate between the left and
 // right wing tips. The short cooldown keeps a held fire button from emptying all
 // slots in the same instant.
-const MAX_PLAYER_SHOTS = 4;
+const MAX_PLAYER_SHOTS = 2;
 const FIRE_COOLDOWN = 0.12;
 const WING_TIPS = [1.5 * P_PX, (SIZE.player.w - 1.5) * P_PX]; // centre of the wing-tip columns
 const WING_TOP = 5 * P_PX; // first row of the wing tips
