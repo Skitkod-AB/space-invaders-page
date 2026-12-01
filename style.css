@@ -36,7 +36,8 @@ body.touch #controls { display: block; }
 
 #stick-base {
   position: fixed;
-  left: 17%;
+  /* resting spot mirrors the fire button: 10% in from the edge (clear of the notch) */
+  left: max(10%, calc(env(safe-area-inset-left) + 66px));
   top: 70%;
   width: 124px;
   height: 124px;
@@ -64,7 +65,7 @@ body.touch #controls { display: block; }
 
 #fire-btn {
   position: fixed;
-  right: 10%;
+  right: max(10%, calc(env(safe-area-inset-right) + 54px));
   top: 70%;
   width: 100px;
   height: 100px;
