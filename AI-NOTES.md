@@ -53,6 +53,13 @@
   ignored by browsers. So the Pages workflow appends `?v=<commit>` to the script/style URLs and module
   imports (all imports must get the same suffix), and `sw.js` (service worker) re-checks index.html on
   every navigation with `cache: 'no-cache'`. Registered only on https.
+- Bonus items (2026-12-01, user's design): a Glorp drops one with 12% chance when it dies; the boss
+  drops one on every non-fatal hit (user: risky to collect there, so balanced). Kinds and weights
+  (Glorp / boss): shot slot +1 up to 8 (52% / 50%), shield (40% / 48%), extra life (8% / 2%, max 5 lives).
+  Extra pickups at the cap give points. The shield is a see-through bubble; it stops one enemy
+  projectile (not collisions), then ripples away from the impact point (0.35s grace after).
+  My choice (not the user's): losing a fighter costs the shield and 2 shot slots (min 2). Shot slots
+  carry over between levels. 8 slots fit the 0.12s cooldown, so no fire-rate change was needed.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).

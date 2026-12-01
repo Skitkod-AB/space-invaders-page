@@ -56,17 +56,28 @@ const PY_MIN = H / 2; // the fighter can move anywhere in the bottom half
 const GROUND = H - 4; // a Glorp touching this line means game over
 const PY_MAX = H - 12 - PH;
 const PLAYER_SPEED = 290;
-// Classic shot "slots": at most 2 of your shots exist at once. A slot frees up when
-// its shot hits something or leaves the screen. Shots alternate between the left and
-// right wing tips. The short cooldown keeps a held fire button from emptying all
-// slots in the same instant.
-const MAX_PLAYER_SHOTS = 2;
+// Classic shot "slots": only G.slots of your shots exist at once (2 at the start, bonus
+// items add more, up to 8). A slot frees up when its shot hits something or leaves the
+// screen. Shots alternate between the left and right wing tips. The short cooldown keeps
+// a held fire button from emptying all slots in the same instant.
+const START_SHOT_SLOTS = 2; // bonus items raise this up to MAX_SHOT_SLOTS
+const MAX_SHOT_SLOTS = 8;
 const FIRE_COOLDOWN = 0.12;
 const WING_TIPS = [1.5 * P_PX, (SIZE.player.w - 1.5) * P_PX]; // centre of the wing-tip columns
 const WING_TOP = 5 * P_PX; // first row of the wing tips
 const SHOT_SPEED = 340; // px per second
 const START_LIVES = 3;
 const MAX_LIVES = 5;
+
+// Bonus items. A Glorp sometimes drops one when it dies; the boss drops one on every hit.
+// shot = one more shot slot (up to 8), shield = blocks one enemy projectile, life = 1UP.
+const ITEM_R = 10;
+const ITEM_FALL = 75; // px per second
+const ALIEN_DROP_CHANCE = 0.12;
+const ALIEN_DROPS = { shot: 0.52, shield: 0.4, life: 0.08 };
+const BOSS_DROPS = { shot: 0.5, shield: 0.48, life: 0.02 };
+const SHIELD_R = 27;
+const SHIELD_POP = 0.65; // seconds the shield takes to ripple away when it is hit
 
 // Levels 1-5: alien waves. Level 6 is the boss.
 const LEVELS = [
@@ -116,6 +127,8 @@ const G = {
   banner: '',
   subBanner: '',
   time: 0,
+  slots: START_SHOT_SLOTS, // shot slots, raised by bonus items
+  shield: false,
 };
 
 let player;
@@ -128,6 +141,9 @@ let particles = [];
 let alienFireT = 0;
 let flashes = []; // muzzle flashes that stick to the fighter or the boss
 let blasts = []; // fire-ball explosions and shock rings
+let items = []; // falling bonus items
+let popups = []; // floating "+1 SHOT" style texts
+let shieldPop = null; // the shield rippling away after a hit
 
 const stars = Array.from({ length: 110 }, () => ({
   x: Math.random() * W,
@@ -149,6 +165,7 @@ function resetPlayer() {
     boom: 0, // > 0 while the fighter is blowing up
     boomT: 0,
     glint: 0,
+    grace: 0, // short safety window right after the shield pops
   };
 }
 
@@ -157,6 +174,8 @@ function newGame() {
   G.lives = START_LIVES;
   G.overrun = false;
   G.paused = false;
+  G.slots = START_SHOT_SLOTS;
+  G.shield = false;
   particles = [];
   startLevel(START_LEVEL);
 }
@@ -171,6 +190,9 @@ function startLevel(n) {
   boss = null;
   flashes = [];
   blasts = [];
+  items = [];
+  popups = [];
+  shieldPop = null;
   G.shake = 0;
   G.screenFlash = 0;
   resetPlayer();
@@ -309,6 +331,15 @@ function updateEffects(dt) {
   blasts = blasts.filter((b) => b.t < b.dur);
   G.shake = Math.max(0, G.shake - dt * 9);
   G.screenFlash = Math.max(0, G.screenFlash - dt * 0.9);
+  for (const p of popups) {
+    p.t += dt;
+    p.y -= 28 * dt;
+  }
+  popups = popups.filter((p) => p.t < 1.1);
+  if (shieldPop) {
+    shieldPop.t += dt;
+    if (shieldPop.t >= SHIELD_POP) shieldPop = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +372,7 @@ function update(dt) {
     case 'play':
       updatePlayer(dt, true);
       updateShots(dt);
+      updateItems(dt);
       if (boss) updateBoss(dt);
       else updateAliens(dt);
       collide();
@@ -350,6 +382,7 @@ function update(dt) {
       G.timer -= dt;
       updatePlayer(dt, false);
       updateShots(dt);
+      updateItems(dt);
       if (G.timer <= 0) startLevel(G.level + 1);
       break;
     case 'dying':
@@ -415,9 +448,10 @@ function updatePlayer(dt, canFire) {
   player.x = clamp(player.x + input.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
   player.y = clamp(player.y + input.y * PLAYER_SPEED * 0.7 * dt, PY_MIN, PY_MAX);
   player.inv = Math.max(0, player.inv - dt);
+  player.grace = Math.max(0, player.grace - dt);
   player.cool -= dt;
 
-  if (canFire && input.fire && player.cool <= 0 && pShots.length < MAX_PLAYER_SHOTS) {
+  if (canFire && input.fire && player.cool <= 0 && pShots.length < G.slots) {
     const tipX = player.x + WING_TIPS[player.wing];
     pShots.push({ x: tipX - 1.5, y: player.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED });
     addMuzzle('player', WING_TIPS[player.wing], WING_TOP - 1, 10, '#7fd8ff');
@@ -670,6 +704,7 @@ function collide() {
         G.score += 10;
         explode(s.x, s.y, '#ffe66b', 6, 90, 0.35);
         if (boss.hp <= 0) bossDefeated();
+        else dropItem(s.x + s.w / 2, s.y, BOSS_DROPS);
       }
       continue;
     }
@@ -689,11 +724,18 @@ function collide() {
   const hb = hitbox(player);
 
   for (const s of eShots) {
+    if (player.grace > 0) break;
+    if (G.shield && shieldHit(s)) {
+      s.dead = true;
+      popShield(s.x + s.w / 2, s.y + s.h / 2);
+      continue;
+    }
     if (overlap(s, hb)) {
       killPlayer();
       return;
     }
   }
+  eShots = eShots.filter((s) => !s.dead);
   if (boss && overlap(hb, { x: boss.x + 8, y: boss.y + 8, w: boss.w - 16, h: boss.h - 12 })) {
     killPlayer();
     return;
@@ -738,7 +780,95 @@ function hitAlien(a, r) {
   } else {
     a.alive = false;
     explode(cx, cy, color, 18);
+    if (Math.random() < ALIEN_DROP_CHANCE) dropItem(cx, cy, ALIEN_DROPS);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Bonus items and the shield
+// ---------------------------------------------------------------------------
+function dropItem(x, y, table) {
+  let r = Math.random();
+  let kind = 'shot';
+  for (const [k, p] of Object.entries(table)) {
+    if (r < p) {
+      kind = k;
+      break;
+    }
+    r -= p;
+  }
+  items.push({ kind, x: clamp(x, ITEM_R + 4, W - ITEM_R - 4), y, t: Math.random() * 6 });
+}
+
+function updateItems(dt) {
+  const alive = player.dead <= 0 && player.boom <= 0;
+  const reach = { x: player.x - 2, y: player.y - 2, w: PW + 4, h: PH + 4 };
+  for (const it of items) {
+    it.t += dt;
+    it.y += ITEM_FALL * dt;
+    const box = { x: it.x - ITEM_R, y: it.y - ITEM_R, w: ITEM_R * 2, h: ITEM_R * 2 };
+    if (alive && overlap(box, reach)) {
+      it.dead = true;
+      collect(it);
+    }
+  }
+  items = items.filter((it) => !it.dead && it.y - ITEM_R < H);
+}
+
+function popup(str, color) {
+  popups.push({ str, color, x: player.x + PW / 2, y: player.y - 8, t: 0 });
+}
+
+function collect(it) {
+  const color = ITEM_COLORS[it.kind];
+  explode(it.x, it.y, color, 10, 90, 0.4);
+  if (it.kind === 'shot') {
+    if (G.slots < MAX_SHOT_SLOTS) {
+      G.slots += 1;
+      popup(`+1 SHOT (${G.slots})`, color);
+    } else {
+      G.score += 50;
+      popup('SHOTS MAX +50', color);
+    }
+  } else if (it.kind === 'shield') {
+    if (!G.shield) {
+      G.shield = true;
+      shieldPop = null;
+      popup('SHIELD', color);
+    } else {
+      G.score += 50;
+      popup('+50', color);
+    }
+  } else if (G.lives < MAX_LIVES) {
+    G.lives += 1;
+    popup('1UP', color);
+  } else {
+    G.score += 200;
+    popup('+200', color);
+  }
+}
+
+function shieldCenter() {
+  return [player.x + PW / 2, player.y + PH / 2 + 1];
+}
+
+function shieldHit(s) {
+  const [cx, cy] = shieldCenter();
+  const nx = clamp(cx, s.x, s.x + s.w);
+  const ny = clamp(cy, s.y, s.y + s.h);
+  return Math.hypot(nx - cx, ny - cy) < SHIELD_R;
+}
+
+// The shield takes the hit and ripples away from the point of impact.
+function popShield(hx, hy) {
+  const [cx, cy] = shieldCenter();
+  const d = Math.hypot(hx - cx, hy - cy) || 1;
+  const k = Math.min(1, SHIELD_R / d);
+  G.shield = false;
+  player.grace = 0.35;
+  shieldPop = { t: 0, hx: cx + (hx - cx) * k - player.x, hy: cy + (hy - cy) * k - player.y };
+  explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#bfe6ff', 12, 120, 0.45);
+  shake(2);
 }
 
 // A Glorp touched the ground: game over straight away.
@@ -766,6 +896,10 @@ function killPlayer() {
   addBlast(player.x + PW / 2, player.y + PH / 2, 18);
   shake(3);
   G.lives = Math.max(0, G.lives - 1);
+  // Losing the fighter costs the shield and two of the bonus shot slots.
+  G.shield = false;
+  shieldPop = null;
+  G.slots = Math.max(START_SHOT_SLOTS, G.slots - 2);
   eShots = [];
   if (G.lives <= 0) {
     player.dead = Infinity;
@@ -839,10 +973,12 @@ function draw() {
   if (G.shake > 0) ctx.translate(rand(-G.shake, G.shake), rand(-G.shake, G.shake));
   drawAliens();
   drawBoss();
+  drawItems();
   drawPlayer();
   drawShots();
   drawParticles();
   drawLights();
+  drawPopups();
   ctx.restore();
   drawHud();
   if (G.screenFlash > 0) {
@@ -960,7 +1096,11 @@ function drawPlayer() {
     return;
   }
   if (player.dead > 0) return;
-  if (player.inv > 0 && Math.floor(player.inv * 12) % 2 === 0) return;
+  if (player.inv > 0 && Math.floor(player.inv * 12) % 2 === 0) {
+    // Blinking after a respawn: the ship flickers, the shield stays steady.
+    if (G.shield) drawShield();
+    return;
+  }
   // Engine flame
   const fl = 4 + Math.random() * 5;
   ctx.fillStyle = '#ffb347';
@@ -969,6 +1109,175 @@ function drawPlayer() {
   ctx.fillRect(player.x + PW / 2 - 1, player.y + PH - 1, 2, fl * 0.6);
   ctx.drawImage(SPR.player, player.x, player.y, PW, PH);
   drawGlint(SPR.player, player.x, player.y, PW, PH, (player.glint / 0.09) * 0.55);
+  if (G.shield) drawShield();
+  if (shieldPop) drawShieldPop();
+}
+
+// A see-through energy bubble: dark middle, glowing rim, a sheen that slides round it.
+function shieldBubble(cx, cy, r, alpha) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = alpha;
+  const g = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r);
+  g.addColorStop(0, 'rgba(80, 170, 255, 0)');
+  g.addColorStop(0.7, 'rgba(80, 170, 255, 0.07)');
+  g.addColorStop(0.92, 'rgba(120, 200, 255, 0.35)');
+  g.addColorStop(1, 'rgba(200, 240, 255, 0.0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  // Rim
+  ctx.strokeStyle = 'rgba(170, 225, 255, 0.7)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2);
+  ctx.stroke();
+  // Sliding sheen and a specular highlight
+  const a = G.time * 1.6;
+  ctx.strokeStyle = 'rgba(230, 248, 255, 0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 3, a, a + 0.9);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(230, 248, 255, 0.35)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 3, a + Math.PI, a + Math.PI + 0.5);
+  ctx.stroke();
+  const hl = ctx.createRadialGradient(cx - r * 0.4, cy - r * 0.45, 0, cx - r * 0.4, cy - r * 0.45, r * 0.35);
+  hl.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
+  hl.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = hl;
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.4, cy - r * 0.45, r * 0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawShield() {
+  const [cx, cy] = shieldCenter();
+  const pulse = 1 + Math.sin(G.time * 4) * 0.025;
+  shieldBubble(cx, cy, SHIELD_R * pulse, 0.85 + Math.sin(G.time * 7) * 0.1);
+}
+
+// Ripples run out from the impact point across the bubble while it swells and fades.
+function drawShieldPop() {
+  const [cx, cy] = shieldCenter();
+  const p = shieldPop.t / SHIELD_POP;
+  const r = SHIELD_R * (1 + 0.18 * p);
+  const hx = player.x + shieldPop.hx;
+  const hy = player.y + shieldPop.hy;
+  shieldBubble(cx, cy, r, (1 - p) * (1 - p) * 0.9);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 4; i++) {
+    const q = p * 1.5 - i * 0.16;
+    if (q <= 0 || q >= 1) continue;
+    ctx.globalAlpha = (1 - q) * 0.9;
+    ctx.strokeStyle = i === 0 ? '#ffffff' : '#9fdcff';
+    ctx.lineWidth = 3 * (1 - q) + 0.8;
+    ctx.beginPath();
+    ctx.arc(hx, hy, q * SHIELD_R * 2.1, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Bright splash where the shot landed
+  const fl = Math.max(0, 1 - p * 3);
+  if (fl > 0) {
+    const g = ctx.createRadialGradient(hx, hy, 0, hx, hy, 12);
+    g.addColorStop(0, `rgba(255, 255, 255, ${fl})`);
+    g.addColorStop(1, 'rgba(120, 200, 255, 0)');
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+const ITEM_COLORS = { shot: '#7fd8ff', shield: '#5dffc8', life: '#ffd23c' };
+
+function drawItems() {
+  for (const it of items) {
+    const color = ITEM_COLORS[it.kind];
+    const x = it.x;
+    const y = it.y + Math.sin(it.t * 5) * 1.5;
+    ctx.save();
+    // Glow
+    ctx.globalCompositeOperation = 'lighter';
+    const glowR = ITEM_R * (1.9 + Math.sin(it.t * 8) * 0.25);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+    g.addColorStop(0, color);
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, glowR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // Token
+    ctx.save();
+    const body = ctx.createRadialGradient(x - 3, y - 4, 1, x, y, ITEM_R);
+    body.addColorStop(0, '#ffffff');
+    body.addColorStop(0.45, color);
+    body.addColorStop(1, '#10183a');
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(x, y, ITEM_R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // Icon
+    ctx.fillStyle = '#05060f';
+    ctx.strokeStyle = '#05060f';
+    if (it.kind === 'shot') {
+      // Two little bolts pointing up
+      for (const bx of [x - 3, x + 3]) {
+        ctx.beginPath();
+        ctx.moveTo(bx, y - 6);
+        ctx.lineTo(bx + 2, y - 2.5);
+        ctx.lineTo(bx + 1, y - 2.5);
+        ctx.lineTo(bx + 1, y + 5);
+        ctx.lineTo(bx - 1, y + 5);
+        ctx.lineTo(bx - 1, y - 2.5);
+        ctx.lineTo(bx - 2, y - 2.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (it.kind === 'shield') {
+      // A small dome over a dot
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(x, y + 2.5, 5.5, Math.PI, 0);
+      ctx.stroke();
+      ctx.fillRect(x - 6.5, y + 2.5, 13, 1.6);
+      ctx.beginPath();
+      ctx.arc(x, y + 0.5, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      text('1UP', x, y + 0.5, 8, '#05060f');
+    }
+    // Rotating sparkle
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, ITEM_R + 2.5, it.t * 3, it.t * 3 + 0.8);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawPopups() {
+  for (const p of popups) {
+    ctx.globalAlpha = clamp(1.4 - p.t * 1.3, 0, 1);
+    text(p.str, p.x, p.y, 13, p.color, 'center', 8);
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawShots() {
@@ -1015,10 +1324,10 @@ function drawHud() {
     ctx.drawImage(SPR.player, 12 + i * 24, H - 18, 20, 14);
   }
   // Shot slots, bottom-right: lit = ready to fire, dim = shot still in flight
-  const slotsX = W - 14 - MAX_PLAYER_SHOTS * 10;
+  const slotsX = W - 14 - G.slots * 10;
   text('SHOTS', slotsX - 8, H - 12, 12, '#9aa4c8', 'right');
-  for (let i = 0; i < MAX_PLAYER_SHOTS; i++) {
-    const ready = i < MAX_PLAYER_SHOTS - pShots.length;
+  for (let i = 0; i < G.slots; i++) {
+    const ready = i < G.slots - pShots.length;
     ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
     if (ready) {
       ctx.shadowColor = '#7fd8ff';
