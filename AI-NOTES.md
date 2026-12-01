@@ -62,6 +62,8 @@
   projectile (not collisions), then ripples away from the impact point (0.35s grace after).
   My choice (not the user's): losing a fighter costs the shield and 2 shot slots (min 2). Shot slots
   carry over between levels. 8 slots fit the 0.12s cooldown, so no fire-rate change was needed.
+- Pages deploy (2026-12-01): deploy-pages sometimes says "No artifacts named github-pages" right after a
+  successful upload (happened twice in a row). The workflow now retries the deploy after 30s and 60s.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
