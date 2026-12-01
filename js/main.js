@@ -1,5 +1,6 @@
 import { input, initInput, pollInput } from './input.js';
 import { buildSprites, SIZE } from './sprites.js';
+import { buildVectorSprites } from './sprites-vector.js';
 import { VERSION } from './version.js';
 
 // ---------------------------------------------------------------------------
@@ -22,11 +23,13 @@ function resize() {
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   scale = canvas.width / W;
+  if (!RETRO) SPR = buildVectorSprites(SPRITE_SIZES, scale);
 }
-addEventListener('resize', resize);
-resize();
 
-const SPR = buildSprites();
+// Smooth vector art by default; ?retro switches back to the original pixel art.
+const RETRO = new URLSearchParams(location.search).has('retro');
+let SPR = RETRO ? buildSprites() : null;
+canvas.style.imageRendering = RETRO ? 'pixelated' : 'auto';
 
 const P_PX = 3; // screen pixels per sprite pixel
 const A_PX = 3;
@@ -37,6 +40,14 @@ const AW = SIZE.alien.w * A_PX;
 const AH = SIZE.alien.h * A_PX;
 const BW = SIZE.boss.w * B_PX;
 const BH = SIZE.boss.h * B_PX;
+
+const SPRITE_SIZES = {
+  player: { w: PW, h: PH },
+  alien: { w: AW, h: AH },
+  boss: { w: BW, h: BH },
+};
+addEventListener('resize', resize);
+resize();
 
 const SX = 50; // alien grid spacing
 const SY = 38;
@@ -605,7 +616,7 @@ function text(str, x, y, size, color, align = 'center', glow = 0) {
 
 function draw() {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = !RETRO;
 
   ctx.fillStyle = '#05060f';
   ctx.fillRect(0, 0, W, H);
