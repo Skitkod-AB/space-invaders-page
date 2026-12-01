@@ -1,0 +1,83 @@
+# Publishes one GitHub Pages site built from two branches:
+#   /       -> master (the release)
+#   /dev/   -> dev    (work in progress preview)
+# Runs on every push to either branch.
+name: Publish to GitHub Pages
+
+on:
+  push:
+    branches: [master, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          path: master
+          fetch-depth: 0
+      - name: Check out dev
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: dev
+          fetch-depth: 0
+      - name: Stamp version numbers
+        # major = number in the VERSION file (0 if missing).
+        # minor = non-merge commits since the last commit that changed VERSION,
+        #         or since the start of the repo while VERSION was never changed.
+        run: |
+          for b in master dev; do
+            cd "$GITHUB_WORKSPACE/$b"
+            major=$(cat VERSION 2>/dev/null | tr -dc '0-9'); major=${major:-0}
+            changes=$(git log --format=%H -- VERSION)
+            if [ "$(echo "$changes" | grep -c .)" -le 1 ]; then
+              minor=$(git rev-list --count --no-merges HEAD)
+            else
+              minor=$(git rev-list --count --no-merges "$(echo "$changes" | head -1)..HEAD")
+            fi
+            mkdir -p js
+            echo "export const VERSION = '$major.$minor';" > js/version.js
+            echo "$b: $major.$minor"
+          done
+      - name: Add cache-busting versions to script and style URLs
+        # GitHub Pages lets browsers cache every file for 10 minutes and has no way to
+        # change that. So each deploy gives the scripts and the stylesheet new URLs
+        # (?v=<commit>), and sw.js makes the browser re-check index.html every time.
+        # Every import of a module must get the same suffix, or it would load twice.
+        run: |
+          for b in master dev; do
+            cd "$GITHUB_WORKSPACE/$b"
+            h=$(git rev-parse --short HEAD)
+            sed -i -E "s#(src=\"js/[a-z-]+\.js)\"#\1?v=$h\"#g; s#(href=\"style\.css)\"#\1?v=$h\"#g" index.html
+            sed -i -E "s#(from '\./[a-z-]+\.js)'#\1?v=$h'#g" js/*.js
+            echo "$b: ?v=$h"
+            grep -ho '[a-z-]*\.\(js\|css\)?v=[0-9a-f]*' index.html js/*.js | sort | uniq -c || true
+          done
+      - name: Assemble site
+        run: |
+          mkdir site
+          rsync -a --exclude .git --exclude .github master/ site/
+          rm -rf site/dev
+          rsync -a --exclude .git --exclude .github dev/ site/dev/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

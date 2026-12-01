@@ -3,20 +3,54 @@
 ## State
 - 2026-11-30: project created (public repo, `master` + `dev`).
 - 2026-11-30: first playable version "Star Siege" on `dev`, live at
-  https://skitkod-ab.github.io/space-invaders-page/ (GitHub Pages serves the `dev` branch root for now).
+  https://skitkod-ab.github.io/space-invaders-page/. Released to `master` via MR #1 (2026-11-30); Pages serves `master`.
   Levels 1-5 alien waves (3x6 up to 5x9, faster and more shots each level), level 6 boss "Hive Warden"
   (60 HP, agile, aimed/fan/cannon shots, faster in phase 2 below half HP). 3 lives, +1 before the boss.
   Desktop: arrows + Space, P pause. Phone: floating joystick left half, fire right half, landscape only.
-  No sound (user said not needed). Not yet tested on a real phone.
+  No sound (user said not needed). User feedback: "great, more than I expected". Phone test not confirmed yet.
 
 ## Decisions
 - Stack: plain HTML + ES modules + Canvas 2D, no build step (simplest to publish; the earlier Vite/TS
   proposal was dropped for this). Files: `index.html`, `style.css`, `js/main.js` (game), `js/input.js`
   (keyboard/touch), `js/sprites.js` (mirrored pixel-art).
 - Original game in the fixed-shooter genre (own name, art, levels), not a copy of Space Invaders.
-- Pages from `dev` so the user can test right away; switch to `master` once there's a release MR.
+- GitHub Pages (since 2026-12-01) is built by `.github/workflows/pages.yml` on every push to `master`
+  or `dev`: `/` = master (release), `/dev/` = dev preview (orange DEV tag, separate best score).
+  The `github-pages` environment allows deploys from `master` and `dev`.
 - Test flags: `?level=N`, `?god`. Headless bot smoke test was run with bun (DOM stubs, not in repo).
+
+- 2026-12-01: classic shot slots (user's idea): max 2 player shots on screen (was 4 until 2026-12-01 evening), fired alternately from the
+  left and right wing tips; a slot frees when the shot hits or leaves the screen (cooldown 0.12s).
+  Slots shown bottom-right as SHOTS pips. User is fine with this making the game easier.
+  Player shot speed lowered 540 -> 420 -> 340 px/s, boss shots x0.85 (user, to rebalance difficulty).
+
+- Versioning (user's scheme, 2026-12-01): `<major>.<minor>`. Major = number in `VERSION` (now 0); the
+  user decides when it changes. Minor = non-merge commits since the last commit that changed `VERSION`
+  (or since repo start while it was never changed). The Pages workflow writes it into `js/version.js`
+  at deploy; the committed file says 'local'. Shown bottom-right on the title screen.
+
+- Art (2026-12-01, user asked to modernise): smooth vector sprites in `js/sprites-vector.js` (canvas paths
+  and gradients, rendered at screen resolution, rebuilt on resize). Same sizes/hitboxes as the pixel art,
+  which stays available with `?retro` (`js/sprites.js`). Preview screenshots can be rendered headlessly
+  with bun + @napi-rs/canvas (installed in the session scratchpad only).
+
+- Effects (2026-12-01, user's request): muzzle flash + sprite "glint" (additive redraw) when the fighter or
+  boss fires; fighter death = 0.9s chain of fire balls over its shape, then debris; boss death = ~4.6s
+  chain of fire balls, trembling, then big blast + shock ring; mild white screen flash + shake on the fatal
+  hit and at the end; victory screen at ~7.2s. Fire balls are placed on opaque sprite pixels (shapePoint).
+
+- Aliens (2026-12-01, user's design): green = 1 hit, yellow = 2, purple = 3. A hit cracks off the outer
+  shell (shard debris) and the Glorp drops one type (purple -> yellow -> green -> dead); points per layer
+  10/20/30. Tougher types are drawn bigger (x1, x1.12, x1.24). Rows per level are in LEVELS[].types.
+  Bigger drop steps (16-20) and slightly faster sideways speed. Fighter can move in the whole bottom half.
+  A Glorp touching the ground = instant game over ("THE GLORPS HAVE LANDED"); ramming kills the Glorp too.
+
+- Swarm turns (2026-12-01): smooth U-turn at the edges (cosine ease of sideways speed + eased drop),
+  started early so the curve ends at the edge. No more sharp step down.
+- Caching (2026-12-01): GitHub Pages sends max-age=600 and allows no custom headers; cache meta tags are
+  ignored by browsers. So the Pages workflow appends `?v=<commit>` to the script/style URLs and module
+  imports (all imports must get the same suffix), and `sw.js` (service worker) re-checks index.html on
+  every navigation with `cache: 'no-cache'`. Registered only on https.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
-- Later: move Pages to `master` after first MR.

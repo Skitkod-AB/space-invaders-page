@@ -1,5 +1,7 @@
 import { input, initInput, pollInput } from './input.js';
 import { buildSprites, SIZE } from './sprites.js';
+import { buildVectorSprites } from './sprites-vector.js';
+import { VERSION } from './version.js';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -21,11 +23,13 @@ function resize() {
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   scale = canvas.width / W;
+  if (!RETRO) SPR = buildVectorSprites(SPRITE_SIZES, scale);
 }
-addEventListener('resize', resize);
-resize();
 
-const SPR = buildSprites();
+// Smooth vector art by default; ?retro switches back to the original pixel art.
+const RETRO = new URLSearchParams(location.search).has('retro');
+let SPR = RETRO ? buildSprites() : null;
+canvas.style.imageRendering = RETRO ? 'pixelated' : 'auto';
 
 const P_PX = 3; // screen pixels per sprite pixel
 const A_PX = 3;
@@ -37,30 +41,54 @@ const AH = SIZE.alien.h * A_PX;
 const BW = SIZE.boss.w * B_PX;
 const BH = SIZE.boss.h * B_PX;
 
+const SPRITE_SIZES = {
+  player: { w: PW, h: PH },
+  alien: { w: AW, h: AH },
+  alienScale: [1, 1.12, 1.24],
+  boss: { w: BW, h: BH },
+};
+addEventListener('resize', resize);
+resize();
+
 const SX = 50; // alien grid spacing
 const SY = 38;
-const PY_MIN = H - 100; // player can move up and down inside this band
+const PY_MIN = H / 2; // the fighter can move anywhere in the bottom half
+const GROUND = H - 4; // a Glorp touching this line means game over
 const PY_MAX = H - 12 - PH;
 const PLAYER_SPEED = 290;
-const FIRE_COOLDOWN = 0.28;
-const MAX_PLAYER_SHOTS = 3;
+// Classic shot "slots": at most 2 of your shots exist at once. A slot frees up when
+// its shot hits something or leaves the screen. Shots alternate between the left and
+// right wing tips. The short cooldown keeps a held fire button from emptying all
+// slots in the same instant.
+const MAX_PLAYER_SHOTS = 2;
+const FIRE_COOLDOWN = 0.12;
+const WING_TIPS = [1.5 * P_PX, (SIZE.player.w - 1.5) * P_PX]; // centre of the wing-tip columns
+const WING_TOP = 5 * P_PX; // first row of the wing tips
+const SHOT_SPEED = 340; // px per second
 const START_LIVES = 3;
 const MAX_LIVES = 5;
 
 // Levels 1-5: alien waves. Level 6 is the boss.
 const LEVELS = [
-  { rows: 3, cols: 6, speed: 30, fireEvery: 1.7, shotSpeed: 160, maxShots: 2, drop: 12 },
-  { rows: 3, cols: 8, speed: 36, fireEvery: 1.4, shotSpeed: 175, maxShots: 3, drop: 12 },
-  { rows: 4, cols: 8, speed: 42, fireEvery: 1.2, shotSpeed: 190, maxShots: 3, drop: 13 },
-  { rows: 4, cols: 9, speed: 48, fireEvery: 1.0, shotSpeed: 205, maxShots: 4, drop: 14 },
-  { rows: 5, cols: 9, speed: 54, fireEvery: 0.85, shotSpeed: 220, maxShots: 5, drop: 14 },
+  // types: one per row, top to bottom. 0 = green (1 hit), 1 = yellow (2 hits), 2 = purple (3 hits)
+  { rows: 3, cols: 6, types: [1, 0, 0], speed: 33, fireEvery: 1.7, shotSpeed: 160, maxShots: 2, drop: 16 },
+  { rows: 3, cols: 8, types: [2, 1, 0], speed: 39, fireEvery: 1.4, shotSpeed: 175, maxShots: 3, drop: 17 },
+  { rows: 4, cols: 8, types: [2, 1, 0, 0], speed: 45, fireEvery: 1.2, shotSpeed: 190, maxShots: 3, drop: 18 },
+  { rows: 4, cols: 9, types: [2, 1, 1, 0], speed: 51, fireEvery: 1.0, shotSpeed: 205, maxShots: 4, drop: 19 },
+  { rows: 5, cols: 9, types: [2, 2, 1, 0, 0], speed: 57, fireEvery: 0.85, shotSpeed: 220, maxShots: 5, drop: 20 },
 ];
 const BOSS_LEVEL = LEVELS.length + 1;
-const ROW_TYPES = { 3: [2, 1, 0], 4: [2, 1, 0, 0], 5: [2, 1, 1, 0, 0] };
+// Points for breaking each layer: a purple Glorp is worth 30 + 20 + 10 in total.
 const POINTS = [10, 20, 30];
+// Tougher Glorps are a bit bigger. A hit cracks off the outer shell and the Glorp
+// shrinks to the next type down: purple -> yellow -> green -> gone.
+const ALIEN_SCALE = SPRITE_SIZES.alienScale;
 const BOSS_HP = 60;
+const BOSS_SHOT_SCALE = 0.85; // boss shots are 15% slower than originally tuned, easier to dodge
 
-const HI_KEY = 'star-siege-hi';
+// The dev preview lives under /dev/ on GitHub Pages; it gets a label and its own best score.
+const IS_DEV = /\/dev\/?$/.test(location.pathname.replace(/index\.html$/, ''));
+const HI_KEY = IS_DEV ? 'star-siege-hi-dev' : 'star-siege-hi';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -83,6 +111,8 @@ const G = {
   timer: 0,
   menuLock: 0, // short delay before a menu accepts "start" (avoids instant restarts)
   paused: false,
+  shake: 0, // screen shake strength in game px
+  screenFlash: 0, // white screen flash opacity
   banner: '',
   subBanner: '',
   time: 0,
@@ -96,6 +126,8 @@ let pShots = [];
 let eShots = [];
 let particles = [];
 let alienFireT = 0;
+let flashes = []; // muzzle flashes that stick to the fighter or the boss
+let blasts = []; // fire-ball explosions and shock rings
 
 const stars = Array.from({ length: 110 }, () => ({
   x: Math.random() * W,
@@ -111,14 +143,19 @@ function resetPlayer() {
     w: PW,
     h: PH,
     cool: 0,
+    wing: 0, // 0 = left wing fires next, 1 = right
     inv: 0,
     dead: 0,
+    boom: 0, // > 0 while the fighter is blowing up
+    boomT: 0,
+    glint: 0,
   };
 }
 
 function newGame() {
   G.score = 0;
   G.lives = START_LIVES;
+  G.overrun = false;
   G.paused = false;
   particles = [];
   startLevel(START_LEVEL);
@@ -132,6 +169,10 @@ function startLevel(n) {
   eShots = [];
   aliens = [];
   boss = null;
+  flashes = [];
+  blasts = [];
+  G.shake = 0;
+  G.screenFlash = 0;
   resetPlayer();
 
   if (n === BOSS_LEVEL) {
@@ -152,6 +193,9 @@ function startLevel(n) {
       retarget: 1,
       fireT: 1.2,
       flash: 0,
+      glint: 0,
+      jx: 0,
+      boomT: 0,
       t: 0,
     };
     return;
@@ -160,15 +204,14 @@ function startLevel(n) {
   const L = LEVELS[n - 1];
   G.banner = `LEVEL ${n}`;
   G.subBanner = ['Easy does it', 'They brought friends', 'Getting crowded', 'Faster now', 'The last wave'][n - 1];
-  const types = ROW_TYPES[L.rows];
   for (let row = 0; row < L.rows; row++) {
     for (let col = 0; col < L.cols; col++) {
-      const type = types[row];
-      aliens.push({ row, col, type, alive: true });
+      const type = L.types[row];
+      aliens.push({ row, col, type, alive: true, hit: 0 });
     }
   }
   const gridW = (L.cols - 1) * SX + AW;
-  form = { x: (W - gridW) / 2, y: 52, dir: 1, anim: 0 };
+  form = { x: (W - gridW) / 2, y: 52, dir: 1, anim: 0, turn: null };
   alienFireT = 1.5;
 }
 
@@ -223,6 +266,51 @@ function explode(x, y, color, n = 16, speed = 150, life = 0.7) {
   }
 }
 
+// A burst of light at a gun, attached to the fighter or the boss so it moves with it.
+function addMuzzle(owner, ox, oy, r, color) {
+  flashes.push({ owner, ox, oy, r, color, t: 0, max: 0.11 });
+}
+
+// A fire ball: expands and fades. `delay` lets a chain of them go off one after another.
+function addBlast(x, y, r, delay = 0) {
+  blasts.push({ x, y, r, t: -delay, dur: rand(0.35, 0.55) });
+}
+
+function addShockRing(x, y, r) {
+  blasts.push({ x, y, r, t: 0, dur: 0.9, ring: true });
+}
+
+function shake(amount) {
+  G.shake = Math.max(G.shake, amount);
+}
+
+// Random point that lies on the visible part of a sprite (so explosions follow its shape).
+const shapeCache = new WeakMap();
+function shapePoint(img, x, y, w, h) {
+  let data = shapeCache.get(img);
+  if (!data) {
+    data = img.getContext('2d').getImageData(0, 0, img.width, img.height);
+    shapeCache.set(img, data);
+  }
+  for (let i = 0; i < 30; i++) {
+    const u = Math.random();
+    const v = Math.random();
+    const px = Math.floor(u * data.width);
+    const py = Math.floor(v * data.height);
+    if (data.data[(py * data.width + px) * 4 + 3] > 40) return [x + u * w, y + v * h];
+  }
+  return [x + rand(0.3, 0.7) * w, y + rand(0.3, 0.7) * h];
+}
+
+function updateEffects(dt) {
+  for (const f of flashes) f.t += dt;
+  flashes = flashes.filter((f) => f.t < f.max);
+  for (const b of blasts) b.t += dt;
+  blasts = blasts.filter((b) => b.t < b.dur);
+  G.shake = Math.max(0, G.shake - dt * 9);
+  G.screenFlash = Math.max(0, G.screenFlash - dt * 0.9);
+}
+
 // ---------------------------------------------------------------------------
 // Update
 // ---------------------------------------------------------------------------
@@ -236,6 +324,7 @@ function update(dt) {
     }
   }
   updateParticles(dt);
+  if (!G.paused) updateEffects(dt);
 
   if (isMenu()) {
     G.menuLock -= dt;
@@ -265,6 +354,7 @@ function update(dt) {
       break;
     case 'dying':
       G.timer -= dt;
+      updatePlayer(dt, false);
       updateShots(dt);
       if (!boss) updateAliens(dt, false);
       if (G.timer <= 0) toMenu('gameover');
@@ -290,7 +380,30 @@ function updateParticles(dt) {
   particles = particles.filter((p) => p.life > 0);
 }
 
+const PLAYER_BOOM = 0.9; // seconds of small blasts before the fighter breaks apart
+
 function updatePlayer(dt, canFire) {
+  player.glint = Math.max(0, player.glint - dt);
+  if (player.boom > 0) {
+    player.boom -= dt;
+    player.boomT -= dt;
+    if (player.boomT <= 0) {
+      const [bx, by] = shapePoint(SPR.player, player.x, player.y, PW, PH);
+      addBlast(bx, by, rand(11, 17));
+      player.boomT = rand(0.05, 0.09);
+    }
+    if (player.boom <= 0) {
+      const cx = player.x + PW / 2;
+      const cy = player.y + PH / 2;
+      addBlast(cx, cy, 34);
+      addBlast(cx - 10, cy + 3, 18, 0.08);
+      addBlast(cx + 10, cy + 2, 18, 0.14);
+      explode(cx, cy, '#8fe3ff', 34, 220, 1.1);
+      explode(cx, cy, '#ffb347', 18, 160, 0.9);
+      explode(cx, cy, '#ffffff', 14, 120, 0.8);
+      shake(5);
+    }
+  }
   if (player.dead > 0) {
     player.dead -= dt;
     if (player.dead <= 0) {
@@ -305,7 +418,11 @@ function updatePlayer(dt, canFire) {
   player.cool -= dt;
 
   if (canFire && input.fire && player.cool <= 0 && pShots.length < MAX_PLAYER_SHOTS) {
-    pShots.push({ x: player.x + PW / 2 - 1.5, y: player.y - 8, w: 3, h: 11, vy: -540 });
+    const tipX = player.x + WING_TIPS[player.wing];
+    pShots.push({ x: tipX - 1.5, y: player.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED });
+    addMuzzle('player', WING_TIPS[player.wing], WING_TOP - 1, 10, '#7fd8ff');
+    player.glint = 0.09;
+    player.wing = 1 - player.wing;
     player.cool = FIRE_COOLDOWN;
   }
 }
@@ -321,7 +438,10 @@ function updateShots(dt) {
 }
 
 function alienRect(a) {
-  return { x: form.x + a.col * SX, y: form.y + a.row * SY, w: AW, h: AH };
+  const k = ALIEN_SCALE[a.type];
+  const w = AW * k;
+  const h = AH * k;
+  return { x: form.x + a.col * SX + (AW - w) / 2, y: form.y + a.row * SY + (AH - h) / 2, w, h };
 }
 
 function updateAliens(dt, canFire = true) {
@@ -332,7 +452,23 @@ function updateAliens(dt, canFire = true) {
   // The swarm speeds up as it thins out.
   const frac = 1 - alive.length / aliens.length;
   const speed = L.speed * (1 + 1.3 * frac);
-  form.x += form.dir * speed * dt;
+  // At the edges the swarm makes a smooth U-turn instead of a sharp step: its sideways
+  // speed eases to zero and reverses (cosine) while it glides down by `drop` (eased),
+  // so the path has rounded corners.
+  if (form.turn) {
+    const tr = form.turn;
+    const p0 = tr.t / tr.dur;
+    tr.t = Math.min(tr.dur, tr.t + dt);
+    const p = tr.t / tr.dur;
+    form.x += tr.dir * speed * Math.cos((Math.PI * (p0 + p)) / 2) * dt;
+    form.y += (tr.drop * (Math.cos(Math.PI * p0) - Math.cos(Math.PI * p))) / 2;
+    if (p >= 1) {
+      form.dir = -tr.dir;
+      form.turn = null;
+    }
+  } else {
+    form.x += form.dir * speed * dt;
+  }
   form.anim += dt * (1.2 + speed / 35);
 
   let minX = Infinity;
@@ -341,25 +477,27 @@ function updateAliens(dt, canFire = true) {
   for (const a of alive) {
     const r = alienRect(a);
     minX = Math.min(minX, r.x);
-    maxX = Math.max(maxX, r.x + AW);
-    maxY = Math.max(maxY, r.y + AH);
+    maxX = Math.max(maxX, r.x + r.w);
+    maxY = Math.max(maxY, r.y + r.h);
+    a.hit = Math.max(0, a.hit - dt);
   }
-  if (form.dir > 0 && maxX > W - 14) {
-    form.x -= maxX - (W - 14);
-    form.dir = -1;
-    form.y += L.drop;
-  } else if (form.dir < 0 && minX < 14) {
-    form.x += 14 - minX;
-    form.dir = 1;
-    form.y += L.drop;
+  if (!form.turn) {
+    // Start turning early enough that the outward swing of the curve ends at the edge.
+    const dur = 0.45 + L.drop / 40;
+    const reach = (speed * dur) / Math.PI;
+    if ((form.dir > 0 && maxX + reach >= W - 10) || (form.dir < 0 && minX - reach <= 10)) {
+      form.turn = { t: 0, dur, dir: form.dir, drop: L.drop };
+    }
   }
+  // Safety net in case the swarm sped up mid-turn
+  if (maxX > W - 4) form.x -= maxX - (W - 4);
+  if (minX < 4) form.x += 4 - minX;
 
   if (!canFire) return;
 
-  // Reaching the player's zone means the outpost is overrun.
-  if (maxY >= PY_MIN) {
-    G.lives = 0;
-    killPlayer();
+  // A Glorp reaching the ground ends the game, no matter how many lives are left.
+  if (maxY >= GROUND) {
+    overrun();
     return;
   }
 
@@ -379,14 +517,15 @@ function updateAliens(dt, canFire = true) {
     if (Math.random() < 0.4) {
       const px = player.x + PW / 2;
       shooter = shooters.reduce((best, a) => {
-        const d = Math.abs(alienRect(a).x + AW / 2 - px);
+        const ar = alienRect(a);
+        const d = Math.abs(ar.x + ar.w / 2 - px);
         return !best || d < best.d ? { a, d } : best;
       }, null).a;
     } else {
       shooter = shooters[Math.floor(Math.random() * shooters.length)];
     }
     const r = alienRect(shooter);
-    eShots.push({ x: r.x + AW / 2 - 2, y: r.y + AH - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig' });
+    eShots.push({ x: r.x + r.w / 2 - 2, y: r.y + r.h - 4, w: 4, h: 12, vx: 0, vy: L.shotSpeed, kind: 'zig' });
   }
 }
 
@@ -395,6 +534,7 @@ function updateBoss(dt) {
   const phase2 = b.hp <= BOSS_HP / 2;
   b.t += dt;
   b.flash = Math.max(0, b.flash - dt);
+  b.glint = Math.max(0, b.glint - dt);
 
   // Agile movement: pick a new target spot often, sometimes right above the player.
   b.retarget -= dt;
@@ -422,17 +562,24 @@ function bossAttack(phase2) {
   const b = boss;
   const cx = b.x + b.w / 2;
   const by = b.y + b.h - 6;
+  const muzzles = new Set();
   const orb = (x, y, angle, speed) => {
+    const key = `${x - b.x},${y - b.y}`;
+    if (!muzzles.has(key)) {
+      muzzles.add(key);
+      addMuzzle('boss', x - b.x, y - b.y, 14, '#ff5ad8');
+    }
     eShots.push({
       x: x - 4,
       y: y - 4,
       w: 8,
       h: 8,
-      vx: Math.sin(angle) * speed,
-      vy: Math.cos(angle) * speed,
+      vx: Math.sin(angle) * speed * BOSS_SHOT_SCALE,
+      vy: Math.cos(angle) * speed * BOSS_SHOT_SCALE,
       kind: 'orb',
     });
   };
+  b.glint = 0.13;
   const r = Math.random();
   if (r < 0.4) {
     // Aimed shot(s)
@@ -456,31 +603,54 @@ function bossAttack(phase2) {
   }
 }
 
+// The finale: a long chain of fire balls over the boss, then one big explosion.
+const BOSS_GONE_AT = 4.6; // seconds after the fatal hit
+const VICTORY_AT = 7.2;
+
 function updateBossDown(dt) {
-  G.timer -= dt;
+  G.timer += dt; // counts up here
   if (boss) {
+    boss.t += dt;
     boss.flash = Math.max(0, boss.flash - dt);
-    if (Math.random() < dt * 14) {
-      const colors = ['#ffd23c', '#ff9a3c', '#ff4d4d', '#ffffff', '#b04cff'];
-      explode(
-        boss.x + rand(0, boss.w),
-        boss.y + rand(0, boss.h),
-        colors[Math.floor(Math.random() * colors.length)],
-        14,
-        130,
-      );
-      boss.flash = 0.05;
+    boss.y += 7 * dt; // sinks a little while it breaks up
+    boss.jx = rand(-1, 1) * (1 + G.timer * 0.6); // trembles harder and harder
+
+    boss.boomT -= dt;
+    if (boss.boomT <= 0) {
+      const [bx, by] = shapePoint(SPR.boss, boss.x, boss.y, BW, BH);
+      addBlast(bx, by, rand(16, 30));
+      if (Math.random() < 0.4) {
+        const [bx2, by2] = shapePoint(SPR.boss, boss.x, boss.y, BW, BH);
+        addBlast(bx2, by2, rand(12, 22), 0.06);
+      }
+      if (Math.random() < 0.35) {
+        const colors = ['#ffd23c', '#ff9a3c', '#ff4d4d', '#b04cff'];
+        explode(bx, by, colors[Math.floor(Math.random() * colors.length)], 10, 120, 0.6);
+      }
+      if (Math.random() < 0.3) boss.flash = 0.05;
+      if (Math.random() < 0.2) shake(2.5);
+      // Blasts come faster as the end nears.
+      boss.boomT = Math.max(0.04, 0.16 - G.timer * 0.028) * rand(0.7, 1.3);
     }
-    if (G.timer <= 1.2) {
+
+    if (G.timer >= BOSS_GONE_AT) {
       const cx = boss.x + boss.w / 2;
       const cy = boss.y + boss.h / 2;
-      explode(cx, cy, '#ffffff', 50, 320, 1.2);
-      explode(cx, cy, '#ffd23c', 50, 260, 1.4);
-      explode(cx, cy, '#b04cff', 40, 200, 1.6);
+      G.screenFlash = Math.max(G.screenFlash, 0.28);
+      shake(11);
+      addShockRing(cx, cy, 220);
+      addBlast(cx, cy, 80);
+      for (let i = 0; i < 14; i++) {
+        addBlast(cx + rand(-80, 80), cy + rand(-35, 35), rand(24, 44), rand(0.05, 0.8));
+      }
+      explode(cx, cy, '#ffffff', 60, 340, 1.3);
+      explode(cx, cy, '#ffd23c', 60, 280, 1.6);
+      explode(cx, cy, '#ff9a3c', 40, 220, 1.8);
+      explode(cx, cy, '#b04cff', 50, 200, 2);
       boss = null;
     }
   }
-  if (G.timer <= 0) toMenu('victory');
+  if (G.timer >= VICTORY_AT) toMenu('victory');
 }
 
 function hitbox(p) {
@@ -507,10 +677,8 @@ function collide() {
       if (!a.alive) continue;
       const r = alienRect(a);
       if (overlap(s, r)) {
-        a.alive = false;
         s.dead = true;
-        G.score += POINTS[a.type];
-        explode(r.x + AW / 2, r.y + AH / 2, SPR.alienColors[a.type], 18);
+        hitAlien(a, r);
         break;
       }
     }
@@ -531,25 +699,80 @@ function collide() {
     return;
   }
   for (const a of aliens) {
-    if (a.alive && overlap(hb, alienRect(a))) {
+    if (!a.alive) continue;
+    const r = alienRect(a);
+    if (overlap(hb, r)) {
+      // Ramming: the Glorp dies too, whatever shell it had left.
+      a.alive = false;
+      explode(r.x + r.w / 2, r.y + r.h / 2, SPR.alienColors[a.type], 22);
       killPlayer();
       return;
     }
   }
 }
 
+function hitAlien(a, r) {
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h / 2;
+  const color = SPR.alienColors[a.type];
+  G.score += POINTS[a.type];
+  if (a.type > 0) {
+    // The outer shell cracks off in big shards; a smaller Glorp is left inside.
+    explode(cx, cy, color, 12, 110, 0.5);
+    for (let i = 0; i < 9; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const v = rand(60, 150);
+      particles.push({
+        x: cx + Math.cos(ang) * r.w * 0.35,
+        y: cy + Math.sin(ang) * r.h * 0.35,
+        vx: Math.cos(ang) * v,
+        vy: Math.sin(ang) * v,
+        life: rand(0.4, 0.75),
+        max: 0.75,
+        color,
+        size: 4,
+      });
+    }
+    a.type -= 1;
+    a.hit = 0.1;
+  } else {
+    a.alive = false;
+    explode(cx, cy, color, 18);
+  }
+}
+
+// A Glorp touched the ground: game over straight away.
+function overrun() {
+  if (GOD_MODE) return;
+  G.overrun = true;
+  G.lives = 0;
+  if (player.dead <= 0) {
+    player.boom = PLAYER_BOOM;
+    player.boomT = 0;
+    addBlast(player.x + PW / 2, player.y + PH / 2, 18);
+  }
+  player.dead = Infinity;
+  eShots = [];
+  shake(6);
+  G.state = 'dying';
+  G.timer = PLAYER_BOOM + 2.2;
+}
+
 function killPlayer() {
   if (GOD_MODE) return;
-  explode(player.x + PW / 2, player.y + PH / 2, '#8fe3ff', 30, 200, 1);
-  explode(player.x + PW / 2, player.y + PH / 2, '#ffffff', 14, 120, 0.8);
+  // First a quick chain of fire balls over the fighter, then it breaks apart (see updatePlayer).
+  player.boom = PLAYER_BOOM;
+  player.boomT = 0;
+  addBlast(player.x + PW / 2, player.y + PH / 2, 18);
+  shake(3);
   G.lives = Math.max(0, G.lives - 1);
   eShots = [];
   if (G.lives <= 0) {
     player.dead = Infinity;
     G.state = 'dying';
-    G.timer = 2;
+    G.timer = PLAYER_BOOM + 2;
   } else {
-    player.dead = 1.3;
+    player.dead = PLAYER_BOOM + 1.1;
   }
 }
 
@@ -566,9 +789,14 @@ function levelClear() {
 function bossDefeated() {
   G.score += 2000;
   G.state = 'bossdown';
-  G.timer = 3;
+  G.timer = 0;
   eShots = [];
   pShots = [];
+  // Mild white flash and a shake: something big just happened.
+  G.screenFlash = 0.25;
+  shake(7);
+  boss.glint = 0;
+  addBlast(boss.x + boss.w / 2, boss.y + boss.h / 2, 30);
 }
 
 // ---------------------------------------------------------------------------
@@ -591,7 +819,7 @@ function text(str, x, y, size, color, align = 'center', glow = 0) {
 
 function draw() {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = !RETRO;
 
   ctx.fillStyle = '#05060f';
   ctx.fillRect(0, 0, W, H);
@@ -607,13 +835,87 @@ function draw() {
     return;
   }
 
+  ctx.save();
+  if (G.shake > 0) ctx.translate(rand(-G.shake, G.shake), rand(-G.shake, G.shake));
   drawAliens();
   drawBoss();
   drawPlayer();
   drawShots();
   drawParticles();
+  drawLights();
+  ctx.restore();
   drawHud();
+  if (G.screenFlash > 0) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${G.screenFlash})`;
+    ctx.fillRect(0, 0, W, H);
+  }
   drawOverlay();
+}
+
+// Draw a sprite again on top of itself with additive light: makes it "glisten".
+function drawGlint(img, x, y, w, h, amount) {
+  if (amount <= 0) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = clamp(amount, 0, 1);
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
+}
+
+function drawLights() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Muzzle flashes: a soft glow with a small star-shaped glint
+  for (const f of flashes) {
+    const o = f.owner === 'boss' ? boss : player;
+    if (!o || (f.owner === 'player' && player.dead > 0)) continue;
+    const x = o.x + (o.jx || 0) + f.ox;
+    const y = o.y + f.oy;
+    const k = 1 - f.t / f.max;
+    const r = f.r * (0.7 + 0.5 * (f.t / f.max));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(255, 255, 255, ${k})`);
+    g.addColorStop(0.35, f.color);
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = k;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - r * 1.3, y - 0.5, r * 2.6, 1);
+    ctx.fillRect(x - 0.5, y - r * 1.3, 1, r * 2.6);
+  }
+
+  // Fire balls and shock rings
+  for (const b of blasts) {
+    if (b.t < 0) continue;
+    const p = b.t / b.dur;
+    const k = 1 - p;
+    if (b.ring) {
+      ctx.globalAlpha = k * 0.8;
+      ctx.strokeStyle = '#ffe6a8';
+      ctx.lineWidth = 3 * k + 1;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * (1 - (1 - p) * (1 - p)), 0, Math.PI * 2);
+      ctx.stroke();
+      continue;
+    }
+    const r = b.r * (0.35 + 0.65 * (1 - (1 - p) * (1 - p)));
+    const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r);
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    g.addColorStop(0.25, 'rgba(255, 243, 166, 0.95)');
+    g.addColorStop(0.55, 'rgba(255, 154, 60, 0.75)');
+    g.addColorStop(0.8, 'rgba(255, 77, 77, 0.35)');
+    g.addColorStop(1, 'rgba(255, 77, 77, 0)');
+    ctx.globalAlpha = k;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawAliens() {
@@ -622,13 +924,17 @@ function drawAliens() {
   for (const a of aliens) {
     if (!a.alive) continue;
     const r = alienRect(a);
-    ctx.drawImage(SPR.alien[a.type][frame], r.x, r.y, AW, AH);
+    const img = SPR.alien[a.type][frame];
+    ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    if (a.hit > 0) drawGlint(img, r.x, r.y, r.w, r.h, (a.hit / 0.1) * 0.8);
   }
 }
 
 function drawBoss() {
   if (!boss) return;
-  ctx.drawImage(boss.flash > 0 ? SPR.bossFlash : SPR.boss, Math.round(boss.x), Math.round(boss.y), BW, BH);
+  const bx = boss.x + boss.jx;
+  ctx.drawImage(boss.flash > 0 ? SPR.bossFlash : SPR.boss, bx, boss.y, BW, BH);
+  drawGlint(SPR.boss, bx, boss.y, BW, BH, (boss.glint / 0.13) * 0.45);
 
   if (G.state === 'play' || G.state === 'intro') {
     // Health bar
@@ -647,6 +953,12 @@ function drawBoss() {
 }
 
 function drawPlayer() {
+  if (player.boom > 0) {
+    // Burning and flickering while the blasts go off
+    ctx.drawImage(SPR.player, player.x, player.y, PW, PH);
+    drawGlint(SPR.player, player.x, player.y, PW, PH, Math.floor(G.time * 30) % 2 ? 0.45 : 0.1);
+    return;
+  }
   if (player.dead > 0) return;
   if (player.inv > 0 && Math.floor(player.inv * 12) % 2 === 0) return;
   // Engine flame
@@ -655,7 +967,8 @@ function drawPlayer() {
   ctx.fillRect(player.x + PW / 2 - 3, player.y + PH - 1, 6, fl);
   ctx.fillStyle = '#fff3c4';
   ctx.fillRect(player.x + PW / 2 - 1, player.y + PH - 1, 2, fl * 0.6);
-  ctx.drawImage(SPR.player, Math.round(player.x), Math.round(player.y), PW, PH);
+  ctx.drawImage(SPR.player, player.x, player.y, PW, PH);
+  drawGlint(SPR.player, player.x, player.y, PW, PH, (player.glint / 0.09) * 0.55);
 }
 
 function drawShots() {
@@ -701,6 +1014,26 @@ function drawHud() {
   for (let i = 0; i < G.lives; i++) {
     ctx.drawImage(SPR.player, 12 + i * 24, H - 18, 20, 14);
   }
+  // Shot slots, bottom-right: lit = ready to fire, dim = shot still in flight
+  const slotsX = W - 14 - MAX_PLAYER_SHOTS * 10;
+  text('SHOTS', slotsX - 8, H - 12, 12, '#9aa4c8', 'right');
+  for (let i = 0; i < MAX_PLAYER_SHOTS; i++) {
+    const ready = i < MAX_PLAYER_SHOTS - pShots.length;
+    ctx.fillStyle = ready ? '#e8fbff' : 'rgba(232, 251, 255, 0.18)';
+    if (ready) {
+      ctx.shadowColor = '#7fd8ff';
+      ctx.shadowBlur = 6;
+    }
+    ctx.fillRect(slotsX + i * 10, H - 20, 4, 14);
+    ctx.shadowBlur = 0;
+  }
+  if (IS_DEV) drawDevTag();
+}
+
+function drawDevTag() {
+  ctx.fillStyle = '#ff9a3c';
+  ctx.fillRect(14, 30, 44, 16);
+  text('DEV', 36, 39, 12, '#05060f');
 }
 
 function drawOverlay() {
@@ -721,7 +1054,7 @@ function drawOverlay() {
     text(G.banner, W / 2, H / 2 - 14, 40, color, 'center', 16);
     text(G.subBanner, W / 2, H / 2 + 26, 16, '#ffffff');
   } else if (G.state === 'dying') {
-    text('YOUR FIGHTER IS DOWN', W / 2, H / 2, 26, '#ff4d4d', 'center', 12);
+    text(G.overrun ? 'THE GLORPS HAVE LANDED' : 'YOUR FIGHTER IS DOWN', W / 2, H / 2, 26, '#ff4d4d', 'center', 12);
   } else if (G.state === 'gameover') {
     dim(0.55);
     text('GAME OVER', W / 2, H / 2 - 50, 48, '#ff4d4d', 'center', 18);
@@ -748,9 +1081,12 @@ function drawTitle() {
   // Points table
   const frame = Math.floor(G.time * 2) % 2;
   for (let t = 2; t >= 0; t--) {
-    const y = 172 + (2 - t) * 36;
-    ctx.drawImage(SPR.alien[t][frame], W / 2 - 90, y, AW, AH);
-    text(`= ${POINTS[t]} pts`, W / 2 - 40, y + AH / 2, 16, SPR.alienColors[t], 'left');
+    const y = 172 + (2 - t) * 38;
+    const k = ALIEN_SCALE[t];
+    ctx.drawImage(SPR.alien[t][frame], W / 2 - 150 + (AW - AW * k) / 2, y + (AH - AH * k) / 2, AW * k, AH * k);
+    const total = POINTS.slice(0, t + 1).reduce((x, y2) => x + y2, 0);
+    const hits = `${t + 1} hit${t ? 's' : ' '}`;
+    text(`${hits}  ${String(total).padStart(2)} pts`, W / 2 - 104, y + AH / 2, 16, SPR.alienColors[t], 'left');
   }
   ctx.drawImage(SPR.boss, W / 2 + 90, 184, BW * 0.6, BH * 0.6);
   text('boss: level 6', W / 2 + 90 + (BW * 0.6) / 2, 236, 13, '#b04cff');
@@ -764,6 +1100,8 @@ function drawTitle() {
     text(input.touch ? 'TAP TO START' : 'PRESS ENTER TO START', W / 2, 360, 22, '#ffe66b', 'center', 10);
   }
   if (G.hi > 0) text(`BEST ${G.hi}`, W / 2, 400, 15, '#ffe66b');
+  text(VERSION === 'local' ? 'local build' : `v${VERSION}`, W - 12, H - 12, 12, '#6c7598', 'right');
+  if (IS_DEV) drawDevTag();
   if (input.touch && !document.documentElement.requestFullscreen) {
     text('Tip: "Add to Home Screen" plays it fullscreen', W / 2, 428, 13, '#6c7598');
   }
@@ -785,3 +1123,9 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// Service worker: makes the browser re-check index.html on every visit, so a new
+// deploy shows up right away (see sw.js). Only on the real site, not locally.
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
