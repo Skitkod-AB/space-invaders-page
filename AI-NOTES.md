@@ -34,5 +34,10 @@
   which stays available with `?retro` (`js/sprites.js`). Preview screenshots can be rendered headlessly
   with bun + @napi-rs/canvas (installed in the session scratchpad only).
 
+- Effects (2026-12-01, user's request): muzzle flash + sprite "glint" (additive redraw) when the fighter or
+  boss fires; fighter death = 0.9s chain of fire balls over its shape, then debris; boss death = ~4.6s
+  chain of fire balls, trembling, then big blast + shock ring; mild white screen flash + shake on the fatal
+  hit and at the end; victory screen at ~7.2s. Fire balls are placed on opaque sprite pixels (shapePoint).
+
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
