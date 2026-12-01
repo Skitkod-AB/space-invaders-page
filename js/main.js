@@ -105,6 +105,8 @@ const G = {
   timer: 0,
   menuLock: 0, // short delay before a menu accepts "start" (avoids instant restarts)
   paused: false,
+  shake: 0, // screen shake strength in game px
+  screenFlash: 0, // white screen flash opacity
   banner: '',
   subBanner: '',
   time: 0,
@@ -118,6 +120,8 @@ let pShots = [];
 let eShots = [];
 let particles = [];
 let alienFireT = 0;
+let flashes = []; // muzzle flashes that stick to the fighter or the boss
+let blasts = []; // fire-ball explosions and shock rings
 
 const stars = Array.from({ length: 110 }, () => ({
   x: Math.random() * W,
@@ -136,6 +140,9 @@ function resetPlayer() {
     wing: 0, // 0 = left wing fires next, 1 = right
     inv: 0,
     dead: 0,
+    boom: 0, // > 0 while the fighter is blowing up
+    boomT: 0,
+    glint: 0,
   };
 }
 
@@ -155,6 +162,10 @@ function startLevel(n) {
   eShots = [];
   aliens = [];
   boss = null;
+  flashes = [];
+  blasts = [];
+  G.shake = 0;
+  G.screenFlash = 0;
   resetPlayer();
 
   if (n === BOSS_LEVEL) {
@@ -175,6 +186,9 @@ function startLevel(n) {
       retarget: 1,
       fireT: 1.2,
       flash: 0,
+      glint: 0,
+      jx: 0,
+      boomT: 0,
       t: 0,
     };
     return;
@@ -246,6 +260,51 @@ function explode(x, y, color, n = 16, speed = 150, life = 0.7) {
   }
 }
 
+// A burst of light at a gun, attached to the fighter or the boss so it moves with it.
+function addMuzzle(owner, ox, oy, r, color) {
+  flashes.push({ owner, ox, oy, r, color, t: 0, max: 0.11 });
+}
+
+// A fire ball: expands and fades. `delay` lets a chain of them go off one after another.
+function addBlast(x, y, r, delay = 0) {
+  blasts.push({ x, y, r, t: -delay, dur: rand(0.35, 0.55) });
+}
+
+function addShockRing(x, y, r) {
+  blasts.push({ x, y, r, t: 0, dur: 0.9, ring: true });
+}
+
+function shake(amount) {
+  G.shake = Math.max(G.shake, amount);
+}
+
+// Random point that lies on the visible part of a sprite (so explosions follow its shape).
+const shapeCache = new WeakMap();
+function shapePoint(img, x, y, w, h) {
+  let data = shapeCache.get(img);
+  if (!data) {
+    data = img.getContext('2d').getImageData(0, 0, img.width, img.height);
+    shapeCache.set(img, data);
+  }
+  for (let i = 0; i < 30; i++) {
+    const u = Math.random();
+    const v = Math.random();
+    const px = Math.floor(u * data.width);
+    const py = Math.floor(v * data.height);
+    if (data.data[(py * data.width + px) * 4 + 3] > 40) return [x + u * w, y + v * h];
+  }
+  return [x + rand(0.3, 0.7) * w, y + rand(0.3, 0.7) * h];
+}
+
+function updateEffects(dt) {
+  for (const f of flashes) f.t += dt;
+  flashes = flashes.filter((f) => f.t < f.max);
+  for (const b of blasts) b.t += dt;
+  blasts = blasts.filter((b) => b.t < b.dur);
+  G.shake = Math.max(0, G.shake - dt * 9);
+  G.screenFlash = Math.max(0, G.screenFlash - dt * 0.9);
+}
+
 // ---------------------------------------------------------------------------
 // Update
 // ---------------------------------------------------------------------------
@@ -259,6 +318,7 @@ function update(dt) {
     }
   }
   updateParticles(dt);
+  if (!G.paused) updateEffects(dt);
 
   if (isMenu()) {
     G.menuLock -= dt;
@@ -288,6 +348,7 @@ function update(dt) {
       break;
     case 'dying':
       G.timer -= dt;
+      updatePlayer(dt, false);
       updateShots(dt);
       if (!boss) updateAliens(dt, false);
       if (G.timer <= 0) toMenu('gameover');
@@ -313,7 +374,30 @@ function updateParticles(dt) {
   particles = particles.filter((p) => p.life > 0);
 }
 
+const PLAYER_BOOM = 0.9; // seconds of small blasts before the fighter breaks apart
+
 function updatePlayer(dt, canFire) {
+  player.glint = Math.max(0, player.glint - dt);
+  if (player.boom > 0) {
+    player.boom -= dt;
+    player.boomT -= dt;
+    if (player.boomT <= 0) {
+      const [bx, by] = shapePoint(SPR.player, player.x, player.y, PW, PH);
+      addBlast(bx, by, rand(11, 17));
+      player.boomT = rand(0.05, 0.09);
+    }
+    if (player.boom <= 0) {
+      const cx = player.x + PW / 2;
+      const cy = player.y + PH / 2;
+      addBlast(cx, cy, 34);
+      addBlast(cx - 10, cy + 3, 18, 0.08);
+      addBlast(cx + 10, cy + 2, 18, 0.14);
+      explode(cx, cy, '#8fe3ff', 34, 220, 1.1);
+      explode(cx, cy, '#ffb347', 18, 160, 0.9);
+      explode(cx, cy, '#ffffff', 14, 120, 0.8);
+      shake(5);
+    }
+  }
   if (player.dead > 0) {
     player.dead -= dt;
     if (player.dead <= 0) {
@@ -330,6 +414,8 @@ function updatePlayer(dt, canFire) {
   if (canFire && input.fire && player.cool <= 0 && pShots.length < MAX_PLAYER_SHOTS) {
     const tipX = player.x + WING_TIPS[player.wing];
     pShots.push({ x: tipX - 1.5, y: player.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED });
+    addMuzzle('player', WING_TIPS[player.wing], WING_TOP - 1, 10, '#7fd8ff');
+    player.glint = 0.09;
     player.wing = 1 - player.wing;
     player.cool = FIRE_COOLDOWN;
   }
@@ -420,6 +506,7 @@ function updateBoss(dt) {
   const phase2 = b.hp <= BOSS_HP / 2;
   b.t += dt;
   b.flash = Math.max(0, b.flash - dt);
+  b.glint = Math.max(0, b.glint - dt);
 
   // Agile movement: pick a new target spot often, sometimes right above the player.
   b.retarget -= dt;
@@ -447,7 +534,13 @@ function bossAttack(phase2) {
   const b = boss;
   const cx = b.x + b.w / 2;
   const by = b.y + b.h - 6;
+  const muzzles = new Set();
   const orb = (x, y, angle, speed) => {
+    const key = `${x - b.x},${y - b.y}`;
+    if (!muzzles.has(key)) {
+      muzzles.add(key);
+      addMuzzle('boss', x - b.x, y - b.y, 14, '#ff5ad8');
+    }
     eShots.push({
       x: x - 4,
       y: y - 4,
@@ -458,6 +551,7 @@ function bossAttack(phase2) {
       kind: 'orb',
     });
   };
+  b.glint = 0.13;
   const r = Math.random();
   if (r < 0.4) {
     // Aimed shot(s)
@@ -481,31 +575,54 @@ function bossAttack(phase2) {
   }
 }
 
+// The finale: a long chain of fire balls over the boss, then one big explosion.
+const BOSS_GONE_AT = 4.6; // seconds after the fatal hit
+const VICTORY_AT = 7.2;
+
 function updateBossDown(dt) {
-  G.timer -= dt;
+  G.timer += dt; // counts up here
   if (boss) {
+    boss.t += dt;
     boss.flash = Math.max(0, boss.flash - dt);
-    if (Math.random() < dt * 14) {
-      const colors = ['#ffd23c', '#ff9a3c', '#ff4d4d', '#ffffff', '#b04cff'];
-      explode(
-        boss.x + rand(0, boss.w),
-        boss.y + rand(0, boss.h),
-        colors[Math.floor(Math.random() * colors.length)],
-        14,
-        130,
-      );
-      boss.flash = 0.05;
+    boss.y += 7 * dt; // sinks a little while it breaks up
+    boss.jx = rand(-1, 1) * (1 + G.timer * 0.6); // trembles harder and harder
+
+    boss.boomT -= dt;
+    if (boss.boomT <= 0) {
+      const [bx, by] = shapePoint(SPR.boss, boss.x, boss.y, BW, BH);
+      addBlast(bx, by, rand(16, 30));
+      if (Math.random() < 0.4) {
+        const [bx2, by2] = shapePoint(SPR.boss, boss.x, boss.y, BW, BH);
+        addBlast(bx2, by2, rand(12, 22), 0.06);
+      }
+      if (Math.random() < 0.35) {
+        const colors = ['#ffd23c', '#ff9a3c', '#ff4d4d', '#b04cff'];
+        explode(bx, by, colors[Math.floor(Math.random() * colors.length)], 10, 120, 0.6);
+      }
+      if (Math.random() < 0.3) boss.flash = 0.05;
+      if (Math.random() < 0.2) shake(2.5);
+      // Blasts come faster as the end nears.
+      boss.boomT = Math.max(0.04, 0.16 - G.timer * 0.028) * rand(0.7, 1.3);
     }
-    if (G.timer <= 1.2) {
+
+    if (G.timer >= BOSS_GONE_AT) {
       const cx = boss.x + boss.w / 2;
       const cy = boss.y + boss.h / 2;
-      explode(cx, cy, '#ffffff', 50, 320, 1.2);
-      explode(cx, cy, '#ffd23c', 50, 260, 1.4);
-      explode(cx, cy, '#b04cff', 40, 200, 1.6);
+      G.screenFlash = Math.max(G.screenFlash, 0.28);
+      shake(11);
+      addShockRing(cx, cy, 220);
+      addBlast(cx, cy, 80);
+      for (let i = 0; i < 14; i++) {
+        addBlast(cx + rand(-80, 80), cy + rand(-35, 35), rand(24, 44), rand(0.05, 0.8));
+      }
+      explode(cx, cy, '#ffffff', 60, 340, 1.3);
+      explode(cx, cy, '#ffd23c', 60, 280, 1.6);
+      explode(cx, cy, '#ff9a3c', 40, 220, 1.8);
+      explode(cx, cy, '#b04cff', 50, 200, 2);
       boss = null;
     }
   }
-  if (G.timer <= 0) toMenu('victory');
+  if (G.timer >= VICTORY_AT) toMenu('victory');
 }
 
 function hitbox(p) {
@@ -565,16 +682,19 @@ function collide() {
 
 function killPlayer() {
   if (GOD_MODE) return;
-  explode(player.x + PW / 2, player.y + PH / 2, '#8fe3ff', 30, 200, 1);
-  explode(player.x + PW / 2, player.y + PH / 2, '#ffffff', 14, 120, 0.8);
+  // First a quick chain of fire balls over the fighter, then it breaks apart (see updatePlayer).
+  player.boom = PLAYER_BOOM;
+  player.boomT = 0;
+  addBlast(player.x + PW / 2, player.y + PH / 2, 18);
+  shake(3);
   G.lives = Math.max(0, G.lives - 1);
   eShots = [];
   if (G.lives <= 0) {
     player.dead = Infinity;
     G.state = 'dying';
-    G.timer = 2;
+    G.timer = PLAYER_BOOM + 2;
   } else {
-    player.dead = 1.3;
+    player.dead = PLAYER_BOOM + 1.1;
   }
 }
 
@@ -591,9 +711,14 @@ function levelClear() {
 function bossDefeated() {
   G.score += 2000;
   G.state = 'bossdown';
-  G.timer = 3;
+  G.timer = 0;
   eShots = [];
   pShots = [];
+  // Mild white flash and a shake: something big just happened.
+  G.screenFlash = 0.25;
+  shake(7);
+  boss.glint = 0;
+  addBlast(boss.x + boss.w / 2, boss.y + boss.h / 2, 30);
 }
 
 // ---------------------------------------------------------------------------
@@ -632,13 +757,87 @@ function draw() {
     return;
   }
 
+  ctx.save();
+  if (G.shake > 0) ctx.translate(rand(-G.shake, G.shake), rand(-G.shake, G.shake));
   drawAliens();
   drawBoss();
   drawPlayer();
   drawShots();
   drawParticles();
+  drawLights();
+  ctx.restore();
   drawHud();
+  if (G.screenFlash > 0) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${G.screenFlash})`;
+    ctx.fillRect(0, 0, W, H);
+  }
   drawOverlay();
+}
+
+// Draw a sprite again on top of itself with additive light: makes it "glisten".
+function drawGlint(img, x, y, w, h, amount) {
+  if (amount <= 0) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = clamp(amount, 0, 1);
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
+}
+
+function drawLights() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Muzzle flashes: a soft glow with a small star-shaped glint
+  for (const f of flashes) {
+    const o = f.owner === 'boss' ? boss : player;
+    if (!o || (f.owner === 'player' && player.dead > 0)) continue;
+    const x = o.x + (o.jx || 0) + f.ox;
+    const y = o.y + f.oy;
+    const k = 1 - f.t / f.max;
+    const r = f.r * (0.7 + 0.5 * (f.t / f.max));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(255, 255, 255, ${k})`);
+    g.addColorStop(0.35, f.color);
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = k;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - r * 1.3, y - 0.5, r * 2.6, 1);
+    ctx.fillRect(x - 0.5, y - r * 1.3, 1, r * 2.6);
+  }
+
+  // Fire balls and shock rings
+  for (const b of blasts) {
+    if (b.t < 0) continue;
+    const p = b.t / b.dur;
+    const k = 1 - p;
+    if (b.ring) {
+      ctx.globalAlpha = k * 0.8;
+      ctx.strokeStyle = '#ffe6a8';
+      ctx.lineWidth = 3 * k + 1;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * (1 - (1 - p) * (1 - p)), 0, Math.PI * 2);
+      ctx.stroke();
+      continue;
+    }
+    const r = b.r * (0.35 + 0.65 * (1 - (1 - p) * (1 - p)));
+    const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r);
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    g.addColorStop(0.25, 'rgba(255, 243, 166, 0.95)');
+    g.addColorStop(0.55, 'rgba(255, 154, 60, 0.75)');
+    g.addColorStop(0.8, 'rgba(255, 77, 77, 0.35)');
+    g.addColorStop(1, 'rgba(255, 77, 77, 0)');
+    ctx.globalAlpha = k;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawAliens() {
@@ -653,7 +852,9 @@ function drawAliens() {
 
 function drawBoss() {
   if (!boss) return;
-  ctx.drawImage(boss.flash > 0 ? SPR.bossFlash : SPR.boss, Math.round(boss.x), Math.round(boss.y), BW, BH);
+  const bx = boss.x + boss.jx;
+  ctx.drawImage(boss.flash > 0 ? SPR.bossFlash : SPR.boss, bx, boss.y, BW, BH);
+  drawGlint(SPR.boss, bx, boss.y, BW, BH, (boss.glint / 0.13) * 0.45);
 
   if (G.state === 'play' || G.state === 'intro') {
     // Health bar
@@ -672,6 +873,12 @@ function drawBoss() {
 }
 
 function drawPlayer() {
+  if (player.boom > 0) {
+    // Burning and flickering while the blasts go off
+    ctx.drawImage(SPR.player, player.x, player.y, PW, PH);
+    drawGlint(SPR.player, player.x, player.y, PW, PH, Math.floor(G.time * 30) % 2 ? 0.45 : 0.1);
+    return;
+  }
   if (player.dead > 0) return;
   if (player.inv > 0 && Math.floor(player.inv * 12) % 2 === 0) return;
   // Engine flame
@@ -680,7 +887,8 @@ function drawPlayer() {
   ctx.fillRect(player.x + PW / 2 - 3, player.y + PH - 1, 6, fl);
   ctx.fillStyle = '#fff3c4';
   ctx.fillRect(player.x + PW / 2 - 1, player.y + PH - 1, 2, fl * 0.6);
-  ctx.drawImage(SPR.player, Math.round(player.x), Math.round(player.y), PW, PH);
+  ctx.drawImage(SPR.player, player.x, player.y, PW, PH);
+  drawGlint(SPR.player, player.x, player.y, PW, PH, (player.glint / 0.09) * 0.55);
 }
 
 function drawShots() {
