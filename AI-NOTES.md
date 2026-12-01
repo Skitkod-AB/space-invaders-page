@@ -80,5 +80,16 @@
   sudo: `server/setup-vps.sh` is the user's one-time sudo setup; `server/deploy.sh` runs the server as a
   systemd user service. Headless E2E test: bun + node-datachannel polyfill (scratchpad only).
 
+- Beam cannon (2026-12-01, user's design): new bonus item (red barrel), rarer than shot/shield, more common
+  than 1UP. Drop weights now Glorp shot .56 / shield .28 / beam .10 / life .06, boss .56/.30/.12/.02 (user:
+  more lives, fewer shields). Stock up to 3, kept when the fighter dies (my choice). Fired with B or X (P1 E,
+  P2 / in ?local2), a BEAM button appears on phones while armed (user asked for a suggestion). Sequence:
+  0.45s charge (thin line, rising shake, fighter held still), kaboom (flash, shake, fire balls), 0.6s full
+  beam that destroys all Glorps (all layers, full points) and enemy shots it touches, 20 boss damage (a
+  third), then it narrows and leaves glowing spirals that run and fade. Online: beam state in snapshots,
+  spirals as an fx event.
+- Glorp animation (2026-12-01): 12 vector frames (travelling wave down tapered tentacles, body squash);
+  one cycle = 3 units of form.anim.
+
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
