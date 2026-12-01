@@ -2,6 +2,8 @@
 
 ## State
 - 2026-11-30: project created (public repo, `master` + `dev`).
+- 2026-12-01: v0.23 released to `master` via MR #2 (2 shot slots, multi-hit Glorps, vector art, effects,
+  smooth turns, /dev/ preview, cache busting).
 - 2026-11-30: first playable version "Star Siege" on `dev`, live at
   https://skitkod-ab.github.io/space-invaders-page/. Released to `master` via MR #1 (2026-11-30); Pages serves `master`.
   Levels 1-5 alien waves (3x6 up to 5x9, faster and more shots each level), level 6 boss "Hive Warden"
