@@ -69,12 +69,13 @@ const SHOT_SPEED = 340; // px per second
 const START_LIVES = 3;
 const MAX_LIVES = 5;
 
-// Bonus items. A Glorp sometimes drops one when it dies; the boss drops one on every hit.
+// Bonus items. A Glorp sometimes drops one when it dies; each hit on the boss may drop one.
 // shot = one more shot slot (up to 8), shield = blocks one enemy projectile, life = 1UP.
 const ITEM_R = 10;
 const ITEM_FALL = 75; // px per second
 const ALIEN_DROP_CHANCE = 0.12;
 const ALIEN_DROPS = { shot: 0.52, shield: 0.4, life: 0.08 };
+const BOSS_DROP_CHANCE = 0.2; // per hit: about 12 items over the whole fight
 const BOSS_DROPS = { shot: 0.5, shield: 0.48, life: 0.02 };
 const SHIELD_R = 27;
 const SHIELD_POP = 0.65; // seconds the shield takes to ripple away when it is hit
@@ -704,7 +705,7 @@ function collide() {
         G.score += 10;
         explode(s.x, s.y, '#ffe66b', 6, 90, 0.35);
         if (boss.hp <= 0) bossDefeated();
-        else dropItem(s.x + s.w / 2, s.y, BOSS_DROPS);
+        else if (Math.random() < BOSS_DROP_CHANCE) dropItem(s.x + s.w / 2, s.y, BOSS_DROPS);
       }
       continue;
     }
@@ -1113,51 +1114,62 @@ function drawPlayer() {
   if (shieldPop) drawShieldPop();
 }
 
-// A see-through energy bubble: dark middle, glowing rim, a sheen that slides round it.
+// A faint energy field: a soft glow towards the edge, a barely visible rim and a loose,
+// uneven ring of motes that drifts round it.
+// The motes come in a few clumps with gaps between them, so the ring never looks even.
+const SHIELD_MOTES = [];
+for (let c = 0; c < 4; c++) {
+  const centre = (c / 4) * Math.PI * 2 + rand(-0.5, 0.5);
+  const n = 3 + Math.floor(Math.random() * 6);
+  for (let i = 0; i < n; i++) {
+    SHIELD_MOTES.push({
+      a: centre + rand(-0.45, 0.45), // angle around the field
+      d: rand(-4.5, 0.5), // distance in from the rim
+      s: rand(0.7, 1.6), // size
+      b: rand(0.25, 0.7), // brightness
+      tw: rand(2, 6), // twinkle speed
+      ph: Math.random() * 6.3,
+    });
+  }
+}
+
 function shieldBubble(cx, cy, r, alpha) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = alpha;
-  const g = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r);
+  const g = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r);
   g.addColorStop(0, 'rgba(80, 170, 255, 0)');
-  g.addColorStop(0.7, 'rgba(80, 170, 255, 0.07)');
-  g.addColorStop(0.92, 'rgba(120, 200, 255, 0.35)');
-  g.addColorStop(1, 'rgba(200, 240, 255, 0.0)');
+  g.addColorStop(0.75, 'rgba(80, 170, 255, 0.05)');
+  g.addColorStop(0.95, 'rgba(120, 200, 255, 0.14)');
+  g.addColorStop(1, 'rgba(120, 200, 255, 0)');
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
-  // Rim
-  ctx.strokeStyle = 'rgba(170, 225, 255, 0.7)';
-  ctx.lineWidth = 1.4;
+  // Rim, barely there
+  ctx.strokeStyle = 'rgba(170, 225, 255, 0.13)';
+  ctx.lineWidth = 0.8;
   ctx.beginPath();
   ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2);
   ctx.stroke();
-  // Sliding sheen and a specular highlight
-  const a = G.time * 1.6;
-  ctx.strokeStyle = 'rgba(230, 248, 255, 0.7)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 3, a, a + 0.9);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(230, 248, 255, 0.35)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 3, a + Math.PI, a + Math.PI + 0.5);
-  ctx.stroke();
-  const hl = ctx.createRadialGradient(cx - r * 0.4, cy - r * 0.45, 0, cx - r * 0.4, cy - r * 0.45, r * 0.35);
-  hl.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
-  hl.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = hl;
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.4, cy - r * 0.45, r * 0.35, 0, Math.PI * 2);
-  ctx.fill();
+  // Drifting motes, same turning speed the field has always had
+  const turn = G.time * 1.6;
+  for (const m of SHIELD_MOTES) {
+    const a = m.a + turn;
+    const rr = r - 2 + m.d;
+    const tw = 0.55 + 0.45 * Math.sin(G.time * m.tw + m.ph);
+    ctx.fillStyle = `rgba(200, 238, 255, ${m.b * tw})`;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, m.s, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
 function drawShield() {
   const [cx, cy] = shieldCenter();
   const pulse = 1 + Math.sin(G.time * 4) * 0.025;
-  shieldBubble(cx, cy, SHIELD_R * pulse, 0.85 + Math.sin(G.time * 7) * 0.1);
+  shieldBubble(cx, cy, SHIELD_R * pulse, 0.9 + Math.sin(G.time * 7) * 0.1);
 }
 
 // Ripples run out from the impact point across the bubble while it swells and fades.

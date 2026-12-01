@@ -8,7 +8,7 @@ Dev preview: https://skitkod-ab.github.io/space-invaders-page/dev/ (latest `dev`
 - Desktop: arrow keys move, Space fires, P pauses.
 - Phone (landscape): left thumb is a floating joystick, right thumb fires (hold for auto-fire).
 
-Bonus items: Glorps sometimes drop one when they die, and the boss drops one on every hit. Fly into it
+Bonus items: Glorps sometimes drop one when they die, and each hit on the boss may drop one. Fly into it
 to collect: twin bolts = one more shot slot (2 at the start, up to 8), dome = a shield that stops one
 enemy shot, 1UP = extra life. Losing a fighter costs the shield and two shot slots.
 
