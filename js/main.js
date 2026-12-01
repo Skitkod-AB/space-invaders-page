@@ -87,11 +87,15 @@ const BOSS_DROPS = { shot: 0.56, shield: 0.3, beam: 0.12, life: 0.02 };
 // Beam cannon: a bonus that arms a cannon in the fighter's nose (B / X key, BEAM button
 // on phones). It charges, fires a beam to the top of the screen that wipes out every
 // Glorp and enemy shot in its path and takes a third off the boss, then fades into
-// drifting spirals.
+// vertical sine waves that relax, thin out and fade (the same waves, reversed, build up
+// while it charges).
 const MAX_BEAMS = 3;
 const BEAM_CHARGE = 0.45; // thin targeting line and rising shake
 const BEAM_HOLD = 0.6; // full blast
 const BEAM_FADE = 0.3;
+const BEAM_AFTER = 1.0; // the waves left behind after the full blast
+const BEAM_LOCK = BEAM_CHARGE + BEAM_HOLD + BEAM_FADE; // the fighter holds still this long
+const beamLocked = (p) => !!p.beamFx && p.beamFx.t < BEAM_LOCK;
 const BEAM_W = 46;
 const BEAM_BOSS_DMG = 20; // a third of the boss (BOSS_HP = 60)
 const BEAM_COLORS = ['#8fe9ff', '#ffc56b'];
@@ -162,7 +166,6 @@ let particles = [];
 let alienFireT = 0;
 let flashes = []; // muzzle flashes that stick to the fighter or the boss
 let blasts = []; // fire-ball explosions and shock rings
-let spirals = []; // glowing spirals left behind by the beam cannon
 let items = []; // falling bonus items
 let nextId = 1; // ids for shots and items, so the online guest can match them up
 let popups = []; // floating "+1 SHOT" style texts
@@ -183,7 +186,7 @@ function makePlayer(idx, name) {
     shield: false,
     shieldPop: null, // the shield tearing apart after a hit
     beams: 0, // beam cannon shots in stock
-    beamFx: null, // { t, x } while the beam cannon is firing
+    beamFx: null, // { t, x, y } while the beam cannon is firing (y = barrel tip)
     out: false, // dead with no ship left in the shared stock to come back with
     in: { x: 0, y: 0, fire: false },
     spawn: 0, // counts placements, so the online guest knows when its ship was reset
@@ -247,7 +250,6 @@ function startLevel(n) {
   boss = null;
   flashes = [];
   blasts = [];
-  spirals = [];
   items = [];
   popups = [];
   G.shake = 0;
@@ -546,7 +548,7 @@ function snapshot() {
       G.banner, G.subBanner, G.menuLock > 0 ? 1 : 0],
     p: players.map((p) => [r1(p.x), r1(p.y), p.dead > 0 ? 1 : 0, r3(Math.max(0, p.boom)), r3(p.inv),
       r3(p.glint), p.shield ? 1 : 0, p.shieldPop ? [r3(p.shieldPop.t), r1(p.shieldPop.hx), r1(p.shieldPop.hy)] : 0,
-      p.slots, p.score, p.out ? 1 : 0, p.spawn, p.beams, p.beamFx ? [r3(p.beamFx.t), r1(p.beamFx.x)] : 0]),
+      p.slots, p.score, p.out ? 1 : 0, p.spawn, p.beams, p.beamFx ? [r3(p.beamFx.t), r1(p.beamFx.x), r1(p.beamFx.y)] : 0]),
     a: aliens.map((a) => (a.alive ? (a.hit > 0 ? 'abc' : '012')[a.type] : '.')).join(''),
     f: aliens.length ? [r1(form.x), r1(form.y), r3(form.anim)] : 0,
     b: boss ? [r1(boss.x), r1(boss.y), boss.hp, r3(boss.flash), r3(boss.glint), r1(boss.jx), r3(boss.t)] : 0,
@@ -627,7 +629,7 @@ function applySnapshot(s0, s1, a) {
     p.score = q1[9];
     p.out = !!q1[10];
     p.beams = q1[12];
-    p.beamFx = q1[13] ? { t: q1[13][0], x: q1[13][1] } : null;
+    p.beamFx = q1[13] ? { t: q1[13][0], x: q1[13][1], y: q1[13][2] } : null;
   });
 
   if (!s1.f) {
@@ -695,7 +697,7 @@ function flyGuest(dt, latest) {
   if (!me || !q) return;
   if (!guestPos || guestPos.spawn !== q[11]) guestPos = { x: q[0], y: q[1], spawn: q[11] };
   const alive = !q[2];
-  if (alive && !q[13] && FLYING_STATES.includes(G.state) && !G.paused) {
+  if (alive && !(q[13] && q[13][0] < BEAM_LOCK) && FLYING_STATES.includes(G.state) && !G.paused) {
     guestPos.x = clamp(guestPos.x + input.x * PLAYER_SPEED * dt, 8, W - 8 - PW);
     guestPos.y = clamp(guestPos.y + input.y * PLAYER_SPEED * 0.7 * dt, PY_MIN_COOP, PY_MAX);
   }
@@ -791,8 +793,6 @@ function updateEffects(dt) {
   flashes = flashes.filter((f) => f.t < f.max);
   for (const b of blasts) b.t += dt;
   blasts = blasts.filter((b) => b.t < b.dur);
-  for (const sp of spirals) sp.t += dt;
-  spirals = spirals.filter((sp) => sp.t < sp.life);
   G.shake = Math.max(0, G.shake - dt * 9);
   G.screenFlash = Math.max(0, G.screenFlash - dt * 0.9);
   for (const p of popups) {
@@ -921,9 +921,9 @@ function updatePlayer(p, dt, canFire) {
     return;
   }
   const yMin = G.coop ? PY_MIN_COOP : PY_MIN;
-  if (p.beamFx) {
-    // Firing the beam cannon: the fighter holds still until it is over.
-    updateBeam(p, dt);
+  if (p.beamFx) updateBeam(p, dt);
+  if (beamLocked(p)) {
+    // Firing the beam cannon: the fighter holds still until the blast is over.
   } else if (p.remote) {
     // The online guest flies its own fighter and reports where it is.
     if (p.remote.spawn === p.spawn) {
@@ -940,12 +940,12 @@ function updatePlayer(p, dt, canFire) {
 
   if (canFire && p.in.beam && p.beams > 0 && !p.beamFx) {
     p.beams -= 1;
-    p.beamFx = { t: 0, x: p.x + PW / 2 };
+    p.beamFx = { t: 0, x: p.x + PW / 2, y: p.y - 6 };
     sfx('beamCharge');
     return;
   }
   const inFlight = pShots.filter((s) => s.owner === p.idx).length;
-  if (canFire && !p.beamFx && p.in.fire && p.cool <= 0 && inFlight < p.slots) {
+  if (canFire && !beamLocked(p) && p.in.fire && p.cool <= 0 && inFlight < p.slots) {
     const tipX = p.x + WING_TIPS[p.wing];
     pShots.push({ x: tipX - 1.5, y: p.y + WING_TOP - 10, w: 3, h: 11, vy: -SHOT_SPEED, owner: p.idx, id: nextId++ });
     addMuzzle(p.idx, WING_TIPS[p.wing], WING_TOP - 1, 10, PLAYER_COLORS[p.idx]);
@@ -1008,10 +1008,10 @@ function updateBeam(p, dt) {
     return;
   }
   if (t0 < BEAM_CHARGE + BEAM_HOLD) {
-    spiralBurst(b.x, 0, p.y, color); // the beam dissolves
+    // the beam dissolves into relaxing waves (drawn in drawBeam)
     sfx('shimmer');
   }
-  if (b.t >= BEAM_CHARGE + BEAM_HOLD + BEAM_FADE) p.beamFx = null;
+  if (b.t >= BEAM_CHARGE + BEAM_HOLD + BEAM_AFTER) p.beamFx = null;
 }
 
 function updateShots(dt) {
@@ -1427,34 +1427,13 @@ function popupAt(x, y, str, color) {
   popups.push({ str, color, x, y, t: 0 });
 }
 
-// When the beam goes out, glowing spirals run and twist all over the burnt-out area.
-function spiralBurst(x, y0, y1, color) {
-  emit('w', [x, y0, y1, color]);
-  const n = Math.round(20 + (y1 - y0) / 9);
-  for (let i = 0; i < n; i++) {
-    spirals.push({
-      x: x + rand(-BEAM_W * 0.7, BEAM_W * 0.7),
-      y: rand(y0, y1),
-      a: Math.random() * Math.PI * 2,
-      w: rand(6, 11) * (Math.random() < 0.5 ? -1 : 1), // turning speed
-      r: rand(1, 4),
-      vr: rand(10, 26), // the spiral opens up as it runs
-      vx: rand(-35, 35),
-      vy: rand(-45, 15),
-      t: -rand(0, 0.35),
-      life: rand(0.8, 1.5),
-      color: Math.random() < 0.3 ? '#ffffff' : color,
-    });
-  }
-}
-
 // Sounds go through the same channel as effects, so the online guest hears them too.
 function sfx(name, arg = 0) {
   emit('a', [name, arg]);
   play(name, arg);
 }
 
-const FX = { x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt, w: spiralBurst, a: play };
+const FX = { x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt, a: play };
 
 function collect(p, it) {
   const color = ITEM_COLORS[it.kind];
@@ -1643,7 +1622,6 @@ function draw() {
   drawBeams();
   drawParticles();
   drawLights();
-  drawSpirals();
   drawPopups();
   ctx.restore();
   drawHud();
@@ -1824,21 +1802,25 @@ function drawBeams() {
 
 function drawBeam(p) {
   const { t, x } = p.beamFx;
-  const yb = p.y - 6; // barrel tip
+  const yb = p.beamFx.y ?? p.y - 6; // barrel tip when it fired
   const color = BEAM_COLORS[p.idx];
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   if (t < BEAM_CHARGE) {
-    // Targeting line, flickering and thickening as the charge builds
+    // Charging: a faint core line, and the waves gather and tighten up (the
+    // after-effect played backwards)
     const k = t / BEAM_CHARGE;
-    ctx.globalAlpha = 0.35 + 0.5 * k * (Math.random() < 0.3 ? 0.5 : 1);
-    ctx.fillStyle = color;
-    ctx.fillRect(x - 1 - 2 * k, 0, 2 + 4 * k, yb);
+    ctx.globalAlpha = 0.2 + 0.5 * k * (Math.random() < 0.3 ? 0.5 : 1);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x - 0.5, 0, 1, yb);
-  } else {
+    beamWaves(x, yb, 1 - k, t);
+    ctx.restore();
+    return;
+  }
+  const tb = t - BEAM_CHARGE;
+  if (tb >= BEAM_HOLD) beamWaves(x, yb, clamp((tb - BEAM_HOLD) / BEAM_AFTER, 0, 1), t);
+  if (tb < BEAM_HOLD + BEAM_FADE) {
     // Full blast: opens up fast, pulses, then narrows and fades
-    const tb = t - BEAM_CHARGE;
     let w;
     let alpha = 1;
     if (tb < 0.08) w = BEAM_W * (tb / 0.08);
@@ -1874,36 +1856,38 @@ function drawBeam(p) {
   ctx.restore();
 }
 
-function drawSpirals() {
-  if (!spirals.length) return;
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.lineCap = 'round';
-  for (const sp of spirals) {
-    if (sp.t <= 0) continue;
-    const pos = (tt) => {
-      const r = sp.r + sp.vr * tt;
-      const a = sp.a + sp.w * tt;
-      return [sp.x + sp.vx * tt + Math.cos(a) * r, sp.y + sp.vy * tt + Math.sin(a) * r];
-    };
-    // A short glowing trail along the spiral path, fading at the tail
-    const k = 1 - sp.t / sp.life;
-    const tail = Math.min(sp.t, 0.28);
-    ctx.strokeStyle = sp.color;
-    let [px, py] = pos(sp.t - tail);
-    for (let i = 1; i <= 8; i++) {
-      const [qx, qy] = pos(sp.t - tail + (tail * i) / 8);
-      ctx.globalAlpha = Math.min(1, 1.3 * k * (i / 8));
-      ctx.lineWidth = 0.8 + 1.9 * (i / 8);
+// Vertical sine waves inside the beam's width, in white, yellow and blue.
+const WAVE_LINES = [
+  { color: '#ffffff', amp: 0.42, k: 0.2, ph: 0, sp: 11 },
+  { color: '#fff2a8', amp: 0.36, k: 0.27, ph: 1.7, sp: -14 },
+  { color: '#9fdcff', amp: 0.3, k: 0.16, ph: 3.1, sp: 9 },
+  { color: '#ffd27a', amp: 0.24, k: 0.33, ph: 4.4, sp: -17 },
+];
+
+// p = 0: tight, bright, thick waves right where the beam was; as p goes to 1 they spring
+// loose (lower and lower frequency, anchored at the barrel), thin out and fade away.
+function beamWaves(x, yb, p, t) {
+  if (p >= 1) return;
+  const e = 1 - (1 - p) * (1 - p);
+  const alpha = (1 - p) ** 1.2;
+  for (const L of WAVE_LINES) {
+    const k = L.k * (1 - 0.85 * e);
+    const amp = BEAM_W * L.amp * (1 - 0.3 * e);
+    const lw = 0.4 + 2.4 * (1 - e);
+    ctx.strokeStyle = L.color;
+    for (const [w, a] of [[lw * 3.5, alpha * 0.16], [lw, alpha * 0.9]]) {
+      ctx.lineWidth = w;
+      ctx.globalAlpha = a;
       ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(qx, qy);
+      for (let d = 0; d <= yb; d += 3) {
+        const pin = Math.min(1, d / 18 + 0.15); // the waves are pinned at the barrel
+        const wx = x + Math.sin(k * d + L.sp * t + L.ph) * amp * pin;
+        if (d === 0) ctx.moveTo(wx, yb - d);
+        else ctx.lineTo(wx, yb - d);
+      }
       ctx.stroke();
-      px = qx;
-      py = qy;
     }
   }
-  ctx.restore();
 }
 
 // The shield is invisible most of the time. Every SHIELD_CYCLE seconds a flicker of

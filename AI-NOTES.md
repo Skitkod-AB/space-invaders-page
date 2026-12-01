@@ -86,8 +86,10 @@
   P2 / in ?local2), a BEAM button appears on phones while armed (user asked for a suggestion). Sequence:
   0.45s charge (thin line, rising shake, fighter held still), kaboom (flash, shake, fire balls), 0.6s full
   beam that destroys all Glorps (all layers, full points) and enemy shots it touches, 20 boss damage (a
-  third), then it narrows and leaves glowing spirals that run and fade. Online: beam state in snapshots,
-  spirals as an fx event.
+  third), then it narrows. After-effect (user's design, replaced spirals): 4 vertical sine waves (white,
+  yellow, blue) inside the beam's width that spring loose (frequency drops), thin out and fade over 1s;
+  the same waves play reversed during the charge. The fighter can move again once the beam has faded.
+  Online: beam state (t, x, y) is in the snapshots.
 - Glorp animation (2026-12-01): 24 vector frames (travelling wave down tapered tentacles, body squash).
   form.anim counts swim strokes and runs all the time (also intro and pause, user's request) at
   0.55 + speed/110 strokes/s; each Glorp is out of step by its row/col. Canvas shadowBlur removed from
