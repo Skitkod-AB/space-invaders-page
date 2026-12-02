@@ -5,8 +5,16 @@ A small original fixed-shooter for the browser: five waves of Glorp aliens, then
 Play: https://skitkod-ab.github.io/space-invaders-page/ (release, `master`)
 Dev preview: https://skitkod-ab.github.io/space-invaders-page/dev/ (latest `dev`)
 
-- Desktop: arrow keys move, Space fires, P pauses.
+- Desktop: arrow keys move, Space fires, B fires the beam cannon, P pauses, M mutes the sound.
 - Phone (landscape): left thumb is a floating joystick, right thumb fires (hold for auto-fire).
+
+Bonus items: Glorps sometimes drop one when they die, and each hit on the boss may drop one. Fly into it
+to collect: twin bolts = one more shot slot (2 at the start, up to 8), dome = a shield that stops one
+enemy shot, red barrel = beam cannon (up to 3, fire with B or X, or the BEAM button on phones), 1UP =
+extra life. Losing a fighter costs the shield and two shot slots.
+
+Online co-op: "2 PLAYERS ONLINE" on the title screen (or O). See `server/README.md` for the server.
+`?local2` plays co-op on one keyboard (WASD + Space + E, arrows + Enter + /).
 
 Plain HTML + JavaScript modules, no build step. To run locally: `python3 -m http.server` and open
 http://localhost:8000.

@@ -20,7 +20,24 @@
   <div id="controls">
     <div id="stick-zone"><div id="stick-base"><div id="stick-knob"></div></div></div>
     <div id="fire-zone"><div id="fire-btn">FIRE</div></div>
+    <div id="beam-btn" hidden>BEAM</div>
     <button id="pause-btn" aria-label="Pause">II</button>
+  </div>
+
+  <button id="mute-btn" aria-label="Sound on/off (M)" title="Sound on/off (M)">&#x1F50A;</button>
+
+  <!-- Online co-op: start button on the title screen and the name / waiting panel -->
+  <button id="online-btn" hidden>2 PLAYERS ONLINE</button>
+  <div id="lobby" hidden>
+    <form id="lobby-form" autocomplete="off">
+      <h2>2 PLAYERS ONLINE</h2>
+      <p id="lobby-text">Enter your name. You will be paired with the next player who joins.</p>
+      <input id="lobby-name" maxlength="12" placeholder="Your name" enterkeyhint="go" spellcheck="false">
+      <div class="lobby-buttons">
+        <button type="button" id="lobby-back">BACK</button>
+        <button type="submit" id="lobby-go">PLAY</button>
+      </div>
+    </form>
   </div>
 
   <div id="rotate">

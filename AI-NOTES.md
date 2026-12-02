@@ -2,6 +2,8 @@
 
 ## State
 - 2026-11-30: project created (public repo, `master` + `dev`).
+- 2026-12-01: v0.23 released to `master` via MR #2 (2 shot slots, multi-hit Glorps, vector art, effects,
+  smooth turns, /dev/ preview, cache busting).
 - 2026-11-30: first playable version "Star Siege" on `dev`, live at
   https://skitkod-ab.github.io/space-invaders-page/. Released to `master` via MR #1 (2026-11-30); Pages serves `master`.
   Levels 1-5 alien waves (3x6 up to 5x9, faster and more shots each level), level 6 boss "Hive Warden"
@@ -51,6 +53,50 @@
   ignored by browsers. So the Pages workflow appends `?v=<commit>` to the script/style URLs and module
   imports (all imports must get the same suffix), and `sw.js` (service worker) re-checks index.html on
   every navigation with `cache: 'no-cache'`. Registered only on https.
+- Bonus items (2026-12-01, user's design): a Glorp drops one with 8.4% chance when it dies; each
+  non-fatal boss hit drops one with 7% chance (about 4 per fight; user first said every hit, then
+  "a chance on each hit", then "less often", then all items -30%). Kinds and weights
+  (Glorp / boss): shot slot +1 up to 8 (54% / 50%), shield (42% / 49%), extra life (4% / 1%, max 5 lives; halved on user's request).
+  Extra pickups at the cap give points. The shield is invisible except for a pulse every 1.7s: lightning-like sine waves wash
+  along one side of the circle (random side each pulse) and fade (user rejected bubble/rim/motes looks).
+  On a hit the waves tear round the whole circle from the impact point, flicker and fall apart (0.8s). It stops one enemy
+  projectile (not collisions), then ripples away from the impact point (0.35s grace after).
+  My choice (not the user's): losing a fighter costs the shield and 2 shot slots (min 2). Shot slots
+  carry over between levels. 8 slots fit the 0.12s cooldown, so no fire-rate change was needed.
+- Pages deploy (2026-12-01): deploy-pages sometimes says "No artifacts named github-pages" right after a
+  successful upload (happened twice in a row). The workflow now retries the deploy after 30s and 60s.
+- Getting hit (2026-12-01, user's bug report): only the shot that hit disappears; other enemy shots keep
+  flying (they used to be wiped). The boss keeps moving (without firing) while the fighter explodes.
+- Online co-op (issue #3, branch feature/3-coop, 2026-12-01, user's design): WebRTC peer to peer; the
+  user chose WebRTC over a WebSocket relay. Rules: whole-screen flying in co-op; 5 shared ships (max 8);
+  score per player (no best score in co-op); items to whoever touches them; friendly fire costs a life (my
+  default); fighter-fighter crash = 2 ships; on disconnect the other player is told and the game ends.
+  Boss level included (my default). Architecture: the first player in the queue is the host and runs the
+  simulation; it sends snapshots at 30 Hz on an unreliable channel plus effect events on a reliable one.
+  The guest flies its own fighter locally (sends input + position), renders host state 80 ms behind with
+  interpolation, and plays effects when due. `?local2` = two players on one keyboard for testing rules.
+  Server: `server/signal.js` (Bun, queue + SDP/ICE relay, TURN credentials), behind Caddy on
+  89-22-233-7.sslip.io (Let's Encrypt via sslip.io, no domain needed), coturn as TURN. The agent has no
+  sudo: `server/setup-vps.sh` is the user's one-time sudo setup; `server/deploy.sh` runs the server as a
+  systemd user service. Headless E2E test: bun + node-datachannel polyfill (scratchpad only).
+
+- Beam cannon (2026-12-01, user's design): new bonus item (red barrel), rarer than shot/shield, more common
+  than 1UP. Drop weights now Glorp shot .56 / shield .28 / beam .10 / life .06, boss .56/.30/.12/.02 (user:
+  more lives, fewer shields). Stock up to 3, kept when the fighter dies (my choice). Fired with B or X (P1 E,
+  P2 / in ?local2), a BEAM button appears on phones while armed (user asked for a suggestion). Sequence:
+  0.45s charge (thin line, rising shake, fighter held still), kaboom (flash, shake, fire balls), 0.6s full
+  beam that destroys all Glorps (all layers, full points) and enemy shots it touches, 20 boss damage (a
+  third), then it narrows. After-effect (user's design, replaced spirals): 4 vertical sine waves (white,
+  yellow, blue) inside the beam's width that spring loose (frequency drops), thin out and fade over 1s;
+  the same waves play reversed during the charge. The fighter can move again once the beam has faded.
+  Online: beam state (t, x, y) is in the snapshots.
+- Glorp animation (2026-12-01): 24 vector frames (travelling wave down tapered tentacles, body squash).
+  form.anim counts swim strokes and runs all the time (also intro and pause, user's request) at
+  0.55 + speed/110 strokes/s; each Glorp is out of step by its row/col. Canvas shadowBlur removed from
+  shots and HUD pips (slow on phones; user saw stutter with many Glorps).
+- Sound (2026-12-01, user chose option 1 of 3): all effects synthesized with Web Audio in `js/sound.js`
+  (no files), started on the first key/tap; M key or the speaker button mutes (remembered). Sounds go
+  through the fx event channel (`sfx()`), so the online guest hears them too. No music yet.
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).

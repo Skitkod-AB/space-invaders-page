@@ -36,7 +36,8 @@ body.touch #controls { display: block; }
 
 #stick-base {
   position: fixed;
-  left: 17%;
+  /* resting spot mirrors the fire button: 10% in from the edge (clear of the notch) */
+  left: max(10%, calc(env(safe-area-inset-left) + 66px));
   top: 70%;
   width: 124px;
   height: 124px;
@@ -64,7 +65,7 @@ body.touch #controls { display: block; }
 
 #fire-btn {
   position: fixed;
-  right: 10%;
+  right: max(10%, calc(env(safe-area-inset-right) + 54px));
   top: 70%;
   width: 100px;
   height: 100px;
@@ -85,6 +86,27 @@ body.touch #controls { display: block; }
   transform: scale(0.94);
 }
 
+#beam-btn {
+  position: fixed;
+  right: calc(10% + 6px);
+  top: calc(70% - 150px);
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 120, 150, 0.55), rgba(255, 60, 100, 0.2));
+  border: 3px solid rgba(255, 150, 180, 0.9);
+  box-shadow: 0 0 16px rgba(255, 80, 120, 0.7);
+  color: #fff;
+  font: bold 14px ui-monospace, "Courier New", monospace;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+  animation: beam-pulse 0.9s ease-in-out infinite alternate;
+}
+#beam-btn[hidden] { display: none; }
+@keyframes beam-pulse { from { transform: scale(0.95); } to { transform: scale(1.05); } }
+
 #pause-btn {
   position: fixed;
   top: max(8px, env(safe-area-inset-top));
@@ -98,6 +120,93 @@ body.touch #controls { display: block; }
   font: bold 16px ui-monospace, "Courier New", monospace;
   z-index: 2;
 }
+
+#mute-btn {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+  z-index: 4;
+  cursor: pointer;
+}
+body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px); }
+
+/* ---------- online co-op ---------- */
+#online-btn {
+  position: fixed;
+  left: 50%;
+  bottom: 5%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 10px 18px;
+  border-radius: 8px;
+  border: 2px solid rgba(255, 197, 107, 0.8);
+  background: rgba(40, 24, 6, 0.75);
+  color: #ffc56b;
+  font: bold 16px ui-monospace, "Courier New", monospace;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+#online-btn:hover { background: rgba(80, 48, 12, 0.85); }
+
+#lobby {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 6, 15, 0.7);
+  touch-action: auto;
+}
+#lobby[hidden], #online-btn[hidden] { display: none; }
+#lobby form {
+  width: min(420px, 86vw);
+  padding: 18px 22px;
+  border-radius: 12px;
+  border: 2px solid rgba(143, 227, 255, 0.5);
+  background: #0b0e22;
+  color: #dfe8ff;
+  font: 15px ui-monospace, "Courier New", monospace;
+  text-align: center;
+}
+#lobby h2 { margin: 0 0 8px; color: #ffc56b; font-size: 20px; letter-spacing: 1px; }
+#lobby p { margin: 0 0 12px; line-height: 1.4; }
+#lobby input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border-radius: 6px;
+  border: 2px solid rgba(143, 227, 255, 0.5);
+  background: #05060f;
+  color: #fff;
+  font: bold 18px ui-monospace, "Courier New", monospace;
+  text-align: center;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#lobby input[hidden] { display: none; }
+.lobby-buttons { display: flex; gap: 10px; margin-top: 14px; }
+.lobby-buttons button {
+  flex: 1;
+  padding: 10px;
+  border-radius: 6px;
+  border: 2px solid rgba(143, 227, 255, 0.6);
+  background: #12183a;
+  color: #8fe3ff;
+  font: bold 15px ui-monospace, "Courier New", monospace;
+  cursor: pointer;
+}
+#lobby-go { border-color: #ffc56b; color: #ffc56b; }
+.lobby-buttons button[hidden] { display: none; }
 
 /* ---------- portrait warning (phones only) ---------- */
 #rotate {

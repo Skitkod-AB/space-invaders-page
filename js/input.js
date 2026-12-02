@@ -1,10 +1,12 @@
 // Keyboard + touch input. The game reads `input` every frame after pollInput().
 
-export const input = { x: 0, y: 0, fire: false, touch: false };
+export const input = { x: 0, y: 0, fire: false, beam: false, touch: false };
 
 const keys = new Set();
 const stick = { x: 0, y: 0 };
 const firePointers = new Set();
+const beamPointers = new Set();
+let beamBtn = null;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -12,7 +14,8 @@ export function initInput({ onStart, onPause, isMenu }) {
   input.touch = matchMedia('(pointer: coarse)').matches;
 
   addEventListener('keydown', (e) => {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+    if (e.target?.tagName === 'INPUT') return; // typing a name in the online lobby
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Enter'].includes(e.code)) {
       e.preventDefault();
     }
     if (e.repeat) return;
@@ -34,6 +37,33 @@ export function pollInput() {
   input.x = clamp(kx + stick.x, -1, 1);
   input.y = clamp(ky + stick.y, -1, 1);
   input.fire = keys.has('Space') || firePointers.size > 0;
+  input.beam = keys.has('KeyB') || keys.has('KeyX') || beamPointers.size > 0;
+}
+
+// The BEAM button only shows on phones while the beam cannon is armed.
+export function showBeamButton(on) {
+  if (beamBtn && beamBtn.hidden === on) beamBtn.hidden = !on;
+}
+
+// One player's share of the keyboard, for two players on one keyboard (?local2).
+const SCHEMES = {
+  wasd: { l: ['KeyA'], r: ['KeyD'], u: ['KeyW'], d: ['KeyS'], f: ['Space'], b: ['KeyE'] },
+  arrows: {
+    l: ['ArrowLeft'], r: ['ArrowRight'], u: ['ArrowUp'], d: ['ArrowDown'],
+    f: ['Enter', 'NumpadEnter', 'ShiftRight'],
+    b: ['Slash', 'ControlRight'],
+  },
+};
+const anyKey = (codes) => codes.some((c) => keys.has(c));
+
+export function keyInput(scheme) {
+  const k = SCHEMES[scheme];
+  return {
+    x: (anyKey(k.r) ? 1 : 0) - (anyKey(k.l) ? 1 : 0),
+    y: (anyKey(k.d) ? 1 : 0) - (anyKey(k.u) ? 1 : 0),
+    fire: anyKey(k.f),
+    beam: anyKey(k.b),
+  };
 }
 
 // Ask for fullscreen + landscape lock (works on Android; iPhone ignores it,
@@ -149,6 +179,21 @@ function setupTouch(onStart, onPause, isMenu) {
   fireZone.addEventListener('pointerup', endFire);
   fireZone.addEventListener('pointercancel', endFire);
   fireZone.addEventListener('lostpointercapture', endFire);
+
+  // ----- beam cannon button (only visible while armed) -----
+  beamBtn = $('beam-btn');
+  if (beamBtn) {
+    beamBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      beamBtn.setPointerCapture?.(e.pointerId);
+      beamPointers.add(e.pointerId);
+    });
+    const endBeam = (e) => beamPointers.delete(e.pointerId);
+    beamBtn.addEventListener('pointerup', endBeam);
+    beamBtn.addEventListener('pointercancel', endBeam);
+    beamBtn.addEventListener('lostpointercapture', endBeam);
+  }
 
   pauseBtn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
