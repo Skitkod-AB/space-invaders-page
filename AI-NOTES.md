@@ -100,3 +100,7 @@
 
 ## TODO
 - Feedback from the user's phone test (joystick feel, difficulty).
+
+## 2026-12-30 persistent hosting
+- User approved shared Caddy and independent systemd user services. Bun 1.5.0 installed for daemon-gpt and Star Siege staged outside Git. Local signaling smoke test passed.
+- Pending administrator setup via server/setup-vps.sh, then verify HTTPS, public pairing, TURN and persistence. Future approved updates use server/deploy.sh.

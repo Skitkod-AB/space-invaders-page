@@ -1,11 +1,14 @@
 # systemd user service for the matchmaking server. Installed by the agent (no sudo needed
-# once linger is on): ~/.config/systemd/user/star-siege-signal.service
+# once linger is on): ~/.local/share/systemd/user/star-siege-signal.service
 [Unit]
 Description=Star Siege online co-op matchmaking server
 After=network-online.target
 
 [Service]
 WorkingDirectory=%h/services/star-siege
+EnvironmentFile=%h/services/star-siege/.env
+NoNewPrivileges=true
+UMask=0077
 ExecStart=%h/.local/bin/bun signal.js
 Restart=always
 RestartSec=3
