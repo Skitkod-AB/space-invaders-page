@@ -227,3 +227,15 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
 @media (orientation: portrait) and (pointer: coarse) {
   #rotate { display: flex; }
 }
+
+#lobby form { max-height: 96dvh; box-sizing: border-box; overflow-y: auto; }
+#lobby .lobby-buttons button { padding: 9px 5px; }
+#create { color: #77f5be; border-color: currentColor; }
+#qr { width: min(45dvh, 220px); margin: auto; background: white; padding: 16px; }
+#qr img, #qr canvas { width: 100%; height: auto; image-rendering: pixelated; }
+#lobby-form:has(#invite:not([hidden])) h2 { display: none; }
+@media (max-height: 420px) {
+  #lobby-form:has(#invite:not([hidden])) { padding: 6px 12px; }
+  #lobby .lobby-buttons { margin-top: 5px; }
+  #lobby p { margin-bottom: 5px; }
+}

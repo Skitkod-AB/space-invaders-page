@@ -23,7 +23,15 @@ const TURN_HOST = process.env.TURN_HOST || '';
 const MAX_CLIENTS = 200;
 const MAX_MSG = 16 * 1024;
 
-let waiting = null; // the socket that waits for a partner
+let waiting = null;
+const rooms = new Map();
+
+function releaseRoom(ws) {
+  if (!ws.data.room) return;
+  rooms.delete(ws.data.room);
+  clearTimeout(ws.data.expiry);
+  ws.data.room = null;
+} // the socket that waits for a partner
 let clients = 0;
 
 const send = (ws, msg) => {
@@ -51,12 +59,25 @@ async function iceServers() {
 
 const cleanName = (n) => String(n || '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 12) || 'Pilot';
 
-async function join(ws, name) {
+async function join(ws, name, type, roomId) {
   if (ws.data.state !== 'new') return;
   ws.data.name = cleanName(name);
-  if (waiting && waiting !== ws && waiting.readyState === 1) {
-    const host = waiting;
-    waiting = null;
+  ws.data.state = 'waiting';
+  if (type === 'create') {
+    const room = crypto.randomUUID();
+    rooms.set(room, ws);
+    ws.data.room = room;
+    ws.data.expiry = setTimeout(() => {
+      releaseRoom(ws);
+      send(ws, { type: 'expired' });
+    }, 600000);
+    send(ws, { type: 'invite', room });
+    return;
+  }
+  const host = type === 'accept' ? rooms.get(roomId) : waiting;
+  if (host && host.readyState === 1) {
+    if (type === 'accept') releaseRoom(host);
+    else waiting = null;
     host.data.partner = ws;
     ws.data.partner = host;
     host.data.state = ws.data.state = 'paired';
@@ -64,9 +85,10 @@ async function join(ws, name) {
     send(host, { type: 'paired', role: 'host', peer: ws.data.name, iceServers: ice });
     send(ws, { type: 'paired', role: 'guest', peer: host.data.name, iceServers: ice });
     log(`paired ${host.data.name} + ${ws.data.name}`);
+  } else if (type === 'accept') {
+    send(ws, { type: 'expired' });
   } else {
     waiting = ws;
-    ws.data.state = 'waiting';
     send(ws, { type: 'waiting' });
   }
 }
@@ -101,12 +123,13 @@ const server = Bun.serve({
       } catch {
         return;
       }
-      if (msg.type === 'join') join(ws, msg.name);
-      else if (msg.type === 'signal' && ws.data.partner) send(ws.data.partner, { type: 'signal', data: msg.data });
-      else if (msg.type === 'ping') send(ws, { type: 'pong' });
+      if (['join', 'create', 'accept'].includes(msg?.type)) join(ws, msg.name, msg.type, msg.room);
+      else if (msg?.type === 'signal' && ws.data.partner) send(ws.data.partner, { type: 'signal', data: msg.data });
+      else if (msg?.type === 'ping') send(ws, { type: 'pong' });
     },
     close(ws) {
       clients -= 1;
+      releaseRoom(ws);
       if (waiting === ws) waiting = null;
       const p = ws.data.partner;
       if (p) {

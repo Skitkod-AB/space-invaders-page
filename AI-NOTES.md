@@ -103,4 +103,9 @@
 
 ## 2026-12-30 persistent hosting
 - User approved shared Caddy and independent systemd user services. Bun 1.5.0 installed for daemon-gpt and Star Siege staged outside Git. Local signaling smoke test passed.
-- Pending administrator setup via server/setup-vps.sh, then verify HTTPS, public pairing, TURN and persistence. Future approved updates use server/deploy.sh.
+- Public HTTPS health, Caddy, coturn and linger confirmed. Relay traffic and reboot still unverified. Future approved updates use server/deploy.sh.
+
+## 2026-12-30 private invitations
+- Keep Quick Play. Create Game renders an invitation with vendored MIT QRCode.js 1.0.0 and offers Copy Link. Scanning auto-joins as saved pilot or Pilot.
+- Single-use random room IDs in URL fragments expire after 10 minutes or host departure. Separate protocol from public matchmaking. Deploy server/signal.js before using invitations.
+- Local Chromium decoded the rendered QR, connected two WebRTC peers and rejected reuse. Bun tests cover room isolation, cancellation and public matching.

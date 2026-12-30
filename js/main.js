@@ -398,6 +398,8 @@ const ui = {
 let lobbySession = null;
 
 function lobbyText(str, askName) {
+  el('invite').hidden = true;
+  el('create').hidden = !askName;
   ui.text.textContent = str;
   ui.name.hidden = !askName;
   ui.go.hidden = !askName;
@@ -408,7 +410,7 @@ function openLobby() {
   G.state = 'lobby';
   ui.lobby.hidden = false;
   ui.name.value = localStorage.getItem(NAME_KEY) || '';
-  lobbyText('Enter your name. You will be paired with the next player who joins.', true);
+  lobbyText('Quick Play finds a random pilot. Create Game invites a friend.', true);
   setTimeout(() => ui.name.focus?.(), 50);
 }
 
@@ -426,15 +428,28 @@ const netReason = (reason, peer) => ({
   left: `${peer || 'The other player'} left the game.`,
   lost: `The connection to ${peer} was lost.`,
   failed: `Could not connect to ${peer}. A network on one side may block direct connections.`,
+  expired: 'Invitation expired, cancelled or already used.',
   server: 'Could not reach the game server. Please try again later.',
 }[reason] || 'The online game ended.');
 
-function joinQueue(name) {
+function joinQueue(name, options = {}) {
   localStorage.setItem(NAME_KEY, name);
-  lobbyText('Looking for a second player...', false);
+  lobbyText(options.room ? 'Joining private game...' : 'Connecting...', false);
   let peer = '';
   lobbySession = connect(name, {
     onMessage: (msg) => onNetMessage(msg),
+    onInvite: (room) => {
+      lobbyText('Scan to join • Link expires in 10 minutes', false);
+      const url = new URL(location.pathname, location.origin);
+      url.hash = 'room=' + room;
+      el('invite-link').value = url.href;
+      el('invite-link').hidden = true;
+      el('copy').textContent = 'COPY LINK';
+      el('invite').hidden = false;
+      const qr = el('qr');
+      qr.replaceChildren();
+      new QRCode(qr, { text: url.href, width: 320, height: 320, correctLevel: QRCode.CorrectLevel.M });
+    },
     onWaiting: () => lobbyText('Waiting for a second player to join...', false),
     onPaired: (info) => {
       peer = info.peer;
@@ -451,13 +466,23 @@ function joinQueue(name) {
         endOnline(reason);
       } else if (G.state === 'lobby') {
         lobbySession = null;
-        lobbyText(`${netReason(reason, peer)} Press PLAY to try again.`, true);
+        lobbyText(netReason(reason, peer), true);
       }
     },
-  });
+  }, options);
 }
 
 if (ui.btn) {
+  el('copy').addEventListener('click', async () => {
+    const link = el('invite-link');
+    try {
+      await navigator.clipboard.writeText(link.value);
+      el('copy').textContent = 'COPIED';
+    } catch {
+      link.hidden = false;
+      link.select();
+    }
+  });
   ui.btn.addEventListener('pointerdown', (e) => e.stopPropagation());
   ui.btn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -467,7 +492,7 @@ if (ui.btn) {
   ui.form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (lobbySession) return;
-    joinQueue(ui.name.value.trim().slice(0, 12) || 'Pilot');
+    joinQueue(ui.name.value.trim().slice(0, 12) || 'Pilot', { create: e.submitter === el('create') });
   });
   addEventListener('keydown', (e) => {
     if (e.code === 'KeyO' && G.state === 'title' && e.target?.tagName !== 'INPUT') openLobby();
@@ -2312,4 +2337,15 @@ requestAnimationFrame(frame);
 // deploy shows up right away (see sw.js). Only on the real site, not locally.
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// Keep the single-use token out of HTTP requests and clear it before reload.
+if (location.hash.startsWith('#room=')) {
+  const room = location.hash.slice(6);
+  history.replaceState(null, '', location.pathname + location.search);
+  G.state = 'lobby';
+  ui.lobby.hidden = false;
+  ui.name.value = localStorage.getItem(NAME_KEY) || '';
+  if (/^[a-f0-9-]{36}$/.test(room)) joinQueue(ui.name.value || 'Pilot', { room });
+  else lobbyText('Invalid invitation.', true);
 }

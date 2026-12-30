@@ -22,3 +22,9 @@ opened from localhost; `?signal=<url>` overrides the address.
 For a local test run `PORT=18787 TURN_HOST=localhost TURN_SECRET=test bun server/signal.js`
 and `bun server/smoke.js` in another terminal. This checks credential issuance only.
 After setup verify /health, a two-browser game and a relay-only connection.
+
+Private invitations use WebSocket messages `create` and `accept` with the same name field as public `join`.
+The host receives an `invite` with a random room UUID, which the guest sends in `accept.room`.
+The first guest consumes it. Host disconnect, server restart or ten minutes of waiting invalidate it.
+Invalid invitations receive `expired` and never enter public matchmaking.
+Run `bun test server/rooms.test.js` against the local test instance above.

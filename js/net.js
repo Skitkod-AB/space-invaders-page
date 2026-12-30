@@ -137,7 +137,9 @@ export function connect(name, handlers, opts = {}) {
     return session;
   }
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: 'join', name }));
+    const type = opts.room ? 'accept' : opts.create ? 'create' : 'join';
+    ws.send(JSON.stringify({ type, name, room: opts.room }));
+    if (type !== 'join') timeoutT = setTimeout(() => finish('server'), 10000);
     pingT = setInterval(() => ws.readyState === 1 && ws.send('{"type":"ping"}'), 30000);
   };
   ws.onerror = () => {
@@ -154,8 +156,15 @@ export function connect(name, handlers, opts = {}) {
     } catch {
       return;
     }
+    if (closed) return;
+    if (msg.type === 'expired') return finish('expired');
+    if (msg.type === 'invite') {
+      clearTimeout(timeoutT);
+      return handlers.onInvite(msg.room);
+    }
     if (msg.type === 'waiting') handlers.onWaiting?.();
     else if (msg.type === 'paired') {
+      clearTimeout(timeoutT);
       session.role = msg.role;
       session.peer = msg.peer;
       handlers.onPaired?.({ role: msg.role, peer: msg.peer });
