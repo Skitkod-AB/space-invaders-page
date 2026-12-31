@@ -136,3 +136,4 @@
 - Selected concept B replaces the five-charge cannon. Three bright vertical blue lights drain from the top. Ice and amber rails share the same firing point and ejection pivot. Cooldown and aftermath unchanged.
 - Verified charge cap, firing origin, timing and ejection in Chromium solo and local co-op. Two WebRTC tabs confirmed guest cooldown and ejection on both peers.
 - BEAM aligns to the safe right edge with Pause. It shrinks on short landscape screens to stay clear of Fire and Pause even at maximum pulse.
+- Beam pickups reuse the glowing blue charge light. Doubled their share of drops to 20% for Glorps and 24% for the boss, reducing shot-slot drops only. Overall drop frequency is unchanged.

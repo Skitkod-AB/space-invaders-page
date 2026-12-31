@@ -81,9 +81,9 @@ const PLAYER_COLORS = ['#8fe3ff', '#ffc56b'];
 const ITEM_R = 10;
 const ITEM_FALL = 75; // px per second
 const ALIEN_DROP_CHANCE = 0.084;
-const ALIEN_DROPS = { shot: 0.56, shield: 0.28, beam: 0.1, life: 0.06 };
+const ALIEN_DROPS = { shot: 0.46, shield: 0.28, beam: 0.20, life: 0.06 };
 const BOSS_DROP_CHANCE = 0.07; // per hit: about 4 items over the whole fight
-const BOSS_DROPS = { shot: 0.56, shield: 0.3, beam: 0.12, life: 0.02 };
+const BOSS_DROPS = { shot: 0.44, shield: 0.3, beam: 0.24, life: 0.02 };
 // Beam cannon: a bonus that arms a cannon in the fighter's nose (B / X key, BEAM button
 // on phones). It charges, fires a beam to the top of the screen that wipes out every
 // Glorp and enemy shot in its path and takes a third off the boss, then fades into
@@ -1888,15 +1888,7 @@ function drawCannon(x, y, idx, stock, charge, angle = 0) {
   for (let i = 0; i < MAX_BEAMS; i++) {
     const cy = (MAX_BEAMS - 1 - i) * 7.1;
     if (i < stock) {
-      const light = ctx.createRadialGradient(0, cy, 0, 0, cy, 3.55);
-      light.addColorStop(0, '#fff');
-      light.addColorStop(0.3, '#efffff');
-      light.addColorStop(0.44, '#49efff');
-      light.addColorStop(0.62, '#099fff');
-      light.addColorStop(0.75, '#006aff');
-      light.addColorStop(1, '#005aff00');
-      ctx.fillStyle = light;
-      ctx.fillRect(-3.55, cy - 3.55, 7.1, 7.1);
+      drawChargeLight(0, cy, 3.55);
     } else {
       ctx.fillStyle = '#172a41';
       ctx.beginPath();
@@ -2115,7 +2107,21 @@ function drawShieldPop(pl) {
   ctx.restore();
 }
 
-const ITEM_COLORS = { shot: '#7fd8ff', shield: '#5dffc8', beam: '#ff4f6d', life: '#ffd23c' };
+const CHARGE_BLUE = '#099fff';
+
+function drawChargeLight(x, y, radius) {
+  const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  light.addColorStop(0, '#fff');
+  light.addColorStop(0.3, '#efffff');
+  light.addColorStop(0.44, '#49efff');
+  light.addColorStop(0.62, CHARGE_BLUE);
+  light.addColorStop(0.75, '#006aff');
+  light.addColorStop(1, '#005aff00');
+  ctx.fillStyle = light;
+  ctx.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
+}
+
+const ITEM_COLORS = { shot: '#7fd8ff', shield: '#5dffc8', beam: CHARGE_BLUE, life: '#ffd23c' };
 
 function drawItems() {
   for (const it of items) {
@@ -2176,15 +2182,11 @@ function drawItems() {
       ctx.arc(x, y + 0.5, 1.6, 0, Math.PI * 2);
       ctx.fill();
     } else if (it.kind === 'beam') {
-      // A beam bursting up out of a barrel
-      ctx.fillRect(x - 3, y + 2, 6, 4);
-      ctx.fillRect(x - 1.2, y - 6, 2.4, 9);
+      // One pickup gives one charge, shown in the same socket as on the ship.
       ctx.beginPath();
-      ctx.moveTo(x - 4.5, y - 3);
-      ctx.lineTo(x, y - 7);
-      ctx.lineTo(x + 4.5, y - 3);
-      ctx.closePath();
+      ctx.arc(x, y, ITEM_R - 1.5, 0, Math.PI * 2);
       ctx.fill();
+      drawChargeLight(x, y, ITEM_R - 1.5);
     } else {
       text('1UP', x, y + 0.5, 8, '#05060f');
     }

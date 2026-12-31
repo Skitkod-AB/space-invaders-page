@@ -10,7 +10,7 @@ Dev preview: https://skitkod-ab.github.io/space-invaders-page/dev/ (latest `dev`
 
 Bonus items: Glorps sometimes drop one when they die, and each hit on the boss may drop one. Fly into it
 to collect: twin bolts = one more shot slot (2 at the start, up to 8), dome = a shield that stops one
-enemy shot, red barrel = Twin Rail beam cannon (up to 3, three seconds between blasts, fire with B or X, or the BEAM button on phones), 1UP =
+enemy shot, bright blue orb = Twin Rail beam cannon (up to 3, three seconds between blasts, fire with B or X, or the BEAM button on phones), 1UP =
 extra life. Losing a fighter costs the shield and two shot slots.
 
 Online co-op: "2 PLAYERS ONLINE" on the title screen (or O). See `server/README.md` for the server.
