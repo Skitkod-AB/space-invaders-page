@@ -89,7 +89,9 @@ const BOSS_DROPS = { shot: 0.56, shield: 0.3, beam: 0.12, life: 0.02 };
 // Glorp and enemy shot in its path and takes a third off the boss, then fades into
 // vertical sine waves that relax, thin out and fade (the same waves, reversed, build up
 // while it charges).
-const MAX_BEAMS = 5;
+const MAX_BEAMS = 3;
+const RAIL_TIP = -12;
+const RAIL_PIVOT = 5;
 const BEAM_COOLDOWN = 3;
 const BEAM_CHARGE = 0.2; // thin targeting line and rising shake
 const BEAM_HOLD = 0.6; // full blast
@@ -1006,7 +1008,7 @@ function updatePlayer(p, dt, canFire) {
   if (canFire && p.in.beam && p.beams > 0 && p.beamCool <= 0 && !p.beamFx) {
     p.beams -= 1;
     p.beamCool = BEAM_COOLDOWN;
-    p.beamFx = { t: 0, x: p.x + PW / 2, y: p.y - 6 };
+    p.beamFx = { t: 0, x: p.x + PW / 2, y: p.y + RAIL_TIP };
     sfx('beamCharge', BEAM_CHARGE);
     return;
   }
@@ -1075,7 +1077,7 @@ function updateBeam(p, dt) {
   }
   if (t0 < BEAM_CHARGE + BEAM_HOLD) {
     // the beam dissolves into relaxing waves (drawn in drawBeam)
-    if (!p.beams) ejectCannon(b.x, b.y + 9, p.idx, b.x < W / 2 ? 1 : -1);
+    if (!p.beams) ejectCannon(b.x, b.y - RAIL_TIP + RAIL_PIVOT, p.idx, b.x < W / 2 ? 1 : -1);
     sfx('shimmer');
   }
   if (b.t >= BEAM_CHARGE + BEAM_HOLD + BEAM_AFTER) p.beamFx = null;
@@ -1842,62 +1844,74 @@ function drawPlayer(p) {
   if (p.shieldPop) drawShieldPop(p);
   if (p.beams > 0 || beamLocked(p)) {
     const charge = beamLocked(p) ? Math.min(1, p.beamFx.t / BEAM_CHARGE) : 0;
-    drawCannon(p.x + PW / 2, p.y + 3, p.idx, p.beams, charge);
+    drawCannon(p.x + PW / 2, p.y + RAIL_PIVOT, p.idx, p.beams, charge);
   }
 }
 
-// A stepped muzzle and swept shoulders, with a recessed blue charge strip.
+// Twin Rail sits over the fighter's spine. Both rails share a rotating
+// mount so the empty cannon tumbles away as one piece.
+const railBase = new Path2D('M0 -6 L5 -2 6 14 2 21 0 22 -2 21 -6 14 -5 -2 Z');
+const railFin = new Path2D('M2.9 8 L4 -12 5.5 -9 6 9 10 17 5 15 Z');
+const railEdge = new Path2D('M4 -11 L4.9 -8 4.4 10 3.3 12 Z');
+const railVent = new Path2D('M5 4 L5.9 10 8.5 15.7 6 14 Z');
+
 function drawCannon(x, y, idx, stock, charge, angle = 0) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  const rim = idx ? '#874510' : '#14547d';
-  const hull = ctx.createLinearGradient(-14, 0, 14, 0);
-  hull.addColorStop(0, rim);
-  hull.addColorStop(0.28, PLAYER_COLORS[idx]);
-  hull.addColorStop(0.5, '#fff');
-  hull.addColorStop(0.72, PLAYER_COLORS[idx]);
-  hull.addColorStop(1, rim);
-  ctx.fillStyle = hull;
-  ctx.strokeStyle = rim;
-  ctx.lineWidth = 1;
+  ctx.translate(0, -RAIL_PIVOT);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 0.5;
+  ctx.strokeStyle = idx ? '#582c14' : '#102e54';
+  ctx.fillStyle = idx ? '#c0702a' : '#469bc8';
+  ctx.fill(railBase);
+  ctx.stroke(railBase);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(side, 1);
+    ctx.fillStyle = PLAYER_COLORS[idx];
+    ctx.fill(railFin);
+    ctx.stroke(railFin);
+    ctx.fillStyle = idx ? '#fff6ea' : '#dbfaff';
+    ctx.fill(railEdge);
+    ctx.fillStyle = idx ? '#a64b18' : '#185497';
+    ctx.fill(railVent);
+    ctx.restore();
+  }
+
+  ctx.fillStyle = '#030e26';
   ctx.beginPath();
-  ctx.moveTo(-4, -9);
-  ctx.lineTo(4, -9);
-  ctx.lineTo(5, -4);
-  ctx.lineTo(14, 0);
-  ctx.lineTo(14, 7);
-  ctx.lineTo(6, 5);
-  ctx.lineTo(0, 9);
-  ctx.lineTo(-6, 5);
-  ctx.lineTo(-14, 7);
-  ctx.lineTo(-14, 0);
-  ctx.lineTo(-5, -4);
-  ctx.closePath();
+  ctx.roundRect(-3.55, -3.75, 7.1, 21.8, 3.55);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = '#04152e';
-  ctx.fillRect(-3, -8, 6, 2);
-  ctx.beginPath();
-  ctx.roundRect(-12.5, -1.5, 25, 6, 3);
-  ctx.fill();
-  for (let i = 0; i < stock; i++) {
-    const dx = (i - (stock - 1) / 2) * 4.8;
-    ctx.fillStyle = '#198bff';
-    ctx.beginPath();
-    ctx.arc(dx, 1.5, 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#8ff4ff';
-    ctx.fillRect(dx - 1, 0.4, 2, 1.5);
+  // Fixed sockets drain from the top. Separate halos keep the count readable.
+  for (let i = 0; i < MAX_BEAMS; i++) {
+    const cy = (MAX_BEAMS - 1 - i) * 7.1;
+    if (i < stock) {
+      const light = ctx.createRadialGradient(0, cy, 0, 0, cy, 3.55);
+      light.addColorStop(0, '#fff');
+      light.addColorStop(0.3, '#efffff');
+      light.addColorStop(0.44, '#49efff');
+      light.addColorStop(0.62, '#099fff');
+      light.addColorStop(0.75, '#006aff');
+      light.addColorStop(1, '#005aff00');
+      ctx.fillStyle = light;
+      ctx.fillRect(-3.55, cy - 3.55, 7.1, 7.1);
+    } else {
+      ctx.fillStyle = '#172a41';
+      ctx.beginPath();
+      ctx.arc(0, cy, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   if (charge) {
     const r = 3 + charge * 9;
-    const glow = ctx.createRadialGradient(0, -9, 0, 0, -9, r);
+    const glow = ctx.createRadialGradient(0, RAIL_TIP, 0, 0, RAIL_TIP, r);
     glow.addColorStop(0, '#fff');
     glow.addColorStop(0.4, BEAM_COLORS[idx]);
     glow.addColorStop(1, 'transparent');
     ctx.fillStyle = glow;
-    ctx.fillRect(-r, -9 - r, 2 * r, 2 * r);
+    ctx.fillRect(-r, RAIL_TIP - r, 2 * r, 2 * r);
   }
   ctx.restore();
 }
@@ -1908,7 +1922,7 @@ function drawBeams() {
 
 function drawBeam(p) {
   const { t, x } = p.beamFx;
-  const yb = p.beamFx.y ?? p.y - 6; // barrel tip when it fired
+  const yb = p.beamFx.y ?? p.y + RAIL_TIP; // barrel tip when it fired
   const color = BEAM_COLORS[p.idx];
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';

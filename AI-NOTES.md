@@ -131,3 +131,7 @@
 - Five charges with blue lights on the ship-colored cannon. Three seconds between triggers per player, tracked on the host and sent in snapshots. Touch shows a clockwise cooldown sweep and keyboard play shows remaining seconds.
 - Charge and its sound take 0.2s. Movement resumes at 0.8s when the full blast ends. Fade and one-second waves continue at the firing position. Empty cannons eject then, using a reliable co-op effect.
 - Chromium checks covered solo, local co-op and two WebRTC tabs including guest cooldown and ejection on both peers.
+
+## 2026-12-31 Twin Rail
+- Selected concept B replaces the five-charge cannon. Three bright vertical blue lights drain from the top. Ice and amber rails share the same firing point and ejection pivot. Cooldown and aftermath unchanged.
+- Verified charge cap, firing origin, timing and ejection in Chromium solo and local co-op. Two WebRTC tabs confirmed guest cooldown and ejection on both peers.
