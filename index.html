@@ -26,24 +26,24 @@
 
   <button id="mute-btn" aria-label="Sound on/off (M)" title="Sound on/off (M)">&#x1F50A;</button>
 
-  <!-- Online co-op: start button on the title screen and the name / waiting panel -->
   <button id="online-btn" hidden>2 PLAYERS ONLINE</button>
   <div id="lobby" hidden>
-    <form id="lobby-form" autocomplete="off">
-      <h2>2 PLAYERS ONLINE</h2>
-      <p id="lobby-text">Enter your name. You will be paired with the next player who joins.</p>
-      <input id="lobby-name" maxlength="12" placeholder="Your name" enterkeyhint="go" spellcheck="false">
+    <section id="lobby-panel" aria-label="Online invitation">
+      <p id="lobby-text" role="status"></p>
       <div id="invite" hidden>
         <div id="qr" role="img" aria-label="Scan to join this game"></div>
-        <div class="lobby-buttons"><button id="copy" type="button">COPY LINK</button></div>
+        <!-- Google Material Icons, Apache 2.0. See MATERIAL-ICONS-LICENSE.txt -->
+        <button id="copy" aria-label="Copy link">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+          <span id="copy-label" aria-live="polite">COPY LINK</span>
+        </button>
         <input hidden readonly id="invite-link" aria-label="Invitation link">
       </div>
-      <div class="lobby-buttons">
-        <button type="button" id="lobby-back">BACK</button>
-        <button type="submit" id="lobby-go">QUICK PLAY</button>
-        <button type="submit" id="create">CREATE GAME</button>
-      </div>
-    </form>
+      <button id="lobby-back" aria-label="Back">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+        <span>BACK</span>
+      </button>
+    </section>
   </div>
 
   <div id="rotate">

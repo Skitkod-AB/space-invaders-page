@@ -168,46 +168,6 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
   touch-action: auto;
 }
 #lobby[hidden], #online-btn[hidden] { display: none; }
-#lobby form {
-  width: min(420px, 86vw);
-  padding: 18px 22px;
-  border-radius: 12px;
-  border: 2px solid rgba(143, 227, 255, 0.5);
-  background: #0b0e22;
-  color: #dfe8ff;
-  font: 15px ui-monospace, "Courier New", monospace;
-  text-align: center;
-}
-#lobby h2 { margin: 0 0 8px; color: #ffc56b; font-size: 20px; letter-spacing: 1px; }
-#lobby p { margin: 0 0 12px; line-height: 1.4; }
-#lobby input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 10px;
-  border-radius: 6px;
-  border: 2px solid rgba(143, 227, 255, 0.5);
-  background: #05060f;
-  color: #fff;
-  font: bold 18px ui-monospace, "Courier New", monospace;
-  text-align: center;
-  -webkit-user-select: text;
-  user-select: text;
-}
-#lobby input[hidden] { display: none; }
-.lobby-buttons { display: flex; gap: 10px; margin-top: 14px; }
-.lobby-buttons button {
-  flex: 1;
-  padding: 10px;
-  border-radius: 6px;
-  border: 2px solid rgba(143, 227, 255, 0.6);
-  background: #12183a;
-  color: #8fe3ff;
-  font: bold 15px ui-monospace, "Courier New", monospace;
-  cursor: pointer;
-}
-#lobby-go { border-color: #ffc56b; color: #ffc56b; }
-.lobby-buttons button[hidden] { display: none; }
-
 /* ---------- portrait warning (phones only) ---------- */
 #rotate {
   display: none;
@@ -228,14 +188,79 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
   #rotate { display: flex; }
 }
 
-#lobby form { max-height: 96dvh; box-sizing: border-box; overflow-y: auto; }
-#lobby .lobby-buttons button { padding: 9px 5px; }
-#create { color: #77f5be; border-color: currentColor; }
-#qr { width: min(45dvh, 220px); margin: auto; background: white; padding: 16px; }
+
+#lobby-panel {
+  width: min(420px, 92vw);
+  max-height: 96dvh;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 18px 22px;
+  border-radius: 12px;
+  border: 2px solid #8fe3ff80;
+  background: #0b0e22;
+  color: #dfe8ff;
+  font: 15px ui-monospace, "Courier New", monospace;
+  text-align: center;
+}
+#lobby p { margin: 0 0 12px; line-height: 1.4; }
+#lobby button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 2px solid #8fe3ff99;
+  background: #12183a;
+  color: #8fe3ff;
+  font: bold 15px ui-monospace, "Courier New", monospace;
+  cursor: pointer;
+}
+#lobby button:is(:hover, :focus-visible) { background: #203058; }
+#lobby svg { width: 22px; height: 22px; fill: currentColor; }
+#invite-link { width: 95%; user-select: text; -webkit-user-select: text; }
+#qr {
+  width: min(52dvh, 256px, 100%);
+  margin: auto;
+  background: white;
+  padding: min(5dvh, 24px);
+  box-sizing: border-box;
+}
 #qr img, #qr canvas { width: 100%; height: auto; image-rendering: pixelated; }
-#lobby-form:has(#invite:not([hidden])) h2 { display: none; }
-@media (max-height: 420px) {
-  #lobby-form:has(#invite:not([hidden])) { padding: 6px 12px; }
-  #lobby .lobby-buttons { margin-top: 5px; }
-  #lobby p { margin-bottom: 5px; }
+
+@media (orientation: landscape) and (pointer: coarse), (orientation: landscape) and (max-height: 480px) {
+  #lobby-panel:has(#invite:not([hidden])) {
+    display: grid;
+    grid-template-columns: 1fr min(100dvh, 100vw - 120px) 1fr;
+    align-items: center;
+    justify-items: center;
+    width: 100%;
+    height: 100dvh;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  #invite:not([hidden]) { display: contents; }
+  #invite:not([hidden]) ~ #lobby-back { grid-area: 1 / 1; }
+  #qr { grid-area: 1 / 2; width: 100%; padding: 9%; }
+  #copy { grid-area: 1 / 3; }
+  #lobby-panel:has(#invite:not([hidden])) button {
+    flex-direction: column;
+    margin: 0;
+    width: min(86%, 112px);
+    min-height: 68px;
+    padding: 6px 2px;
+    font-size: 12px;
+  }
+  #lobby svg { width: 28px; height: 28px; }
+  #lobby-panel:has(#invite:not([hidden])) p {
+    grid-area: 1 / 1;
+    align-self: end;
+    font-size: 12px;
+    padding: 0 4px;
+  }
+  #invite-link { grid-area: 1 / 3; align-self: end; margin-bottom: 12px; min-width: 0; }
 }

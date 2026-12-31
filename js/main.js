@@ -383,35 +383,26 @@ let fxQueue = []; // guest: effects waiting for their moment
 let renderT = 0; // guest: the host time being shown
 let guestPos = null; // guest: { x, y, spawn } of its own fighter
 let netMsg = ''; // why the online game ended
-const NAME_KEY = 'star-siege-name';
 
 const el = (id) => document.getElementById(id);
 const ui = {
   btn: el('online-btn'),
   lobby: el('lobby'),
-  form: el('lobby-form'),
   text: el('lobby-text'),
-  name: el('lobby-name'),
   back: el('lobby-back'),
-  go: el('lobby-go'),
 };
 let lobbySession = null;
 
-function lobbyText(str, askName) {
+function lobbyText(str) {
   el('invite').hidden = true;
-  el('create').hidden = !askName;
   ui.text.textContent = str;
-  ui.name.hidden = !askName;
-  ui.go.hidden = !askName;
 }
 
 function openLobby() {
   if (G.state !== 'title') return;
   G.state = 'lobby';
   ui.lobby.hidden = false;
-  ui.name.value = localStorage.getItem(NAME_KEY) || '';
-  lobbyText('Quick Play finds a random pilot. Create Game invites a friend.', true);
-  setTimeout(() => ui.name.focus?.(), 50);
+  connectRoom();
 }
 
 function closeLobby() {
@@ -432,28 +423,27 @@ const netReason = (reason, peer) => ({
   server: 'Could not reach the game server. Please try again later.',
 }[reason] || 'The online game ended.');
 
-function joinQueue(name, options = {}) {
-  localStorage.setItem(NAME_KEY, name);
-  lobbyText(options.room ? 'Joining private game...' : 'Connecting...', false);
+function connectRoom(room) {
+  const name = room ? 'Player 2' : 'Player 1';
+  lobbyText(room ? 'Joining private game...' : 'Connecting...');
   let peer = '';
   lobbySession = connect(name, {
     onMessage: (msg) => onNetMessage(msg),
     onInvite: (room) => {
-      lobbyText('Scan to join • Link expires in 10 minutes', false);
+      lobbyText('Scan to join • Link expires in 10 minutes');
       const url = new URL(location.pathname, location.origin);
       url.hash = 'room=' + room;
       el('invite-link').value = url.href;
       el('invite-link').hidden = true;
-      el('copy').textContent = 'COPY LINK';
+      el('copy-label').textContent = 'COPY LINK';
       el('invite').hidden = false;
       const qr = el('qr');
       qr.replaceChildren();
-      new QRCode(qr, { text: url.href, width: 320, height: 320, correctLevel: QRCode.CorrectLevel.M });
+      new QRCode(qr, { text: url.href, width: 768, height: 768, correctLevel: QRCode.CorrectLevel.M });
     },
-    onWaiting: () => lobbyText('Waiting for a second player to join...', false),
     onPaired: (info) => {
       peer = info.peer;
-      lobbyText(`Found ${peer}! Connecting...`, false);
+      lobbyText(`Found ${peer}! Connecting...`);
     },
     onOpen: () => {
       const session = lobbySession;
@@ -466,10 +456,10 @@ function joinQueue(name, options = {}) {
         endOnline(reason);
       } else if (G.state === 'lobby') {
         lobbySession = null;
-        lobbyText(netReason(reason, peer), true);
+        lobbyText(netReason(reason, peer));
       }
     },
-  }, options);
+  }, { room });
 }
 
 if (ui.btn) {
@@ -477,7 +467,7 @@ if (ui.btn) {
     const link = el('invite-link');
     try {
       await navigator.clipboard.writeText(link.value);
-      el('copy').textContent = 'COPIED';
+      el('copy-label').textContent = 'COPIED';
     } catch {
       link.hidden = false;
       link.select();
@@ -489,11 +479,6 @@ if (ui.btn) {
     openLobby();
   });
   ui.back.addEventListener('click', closeLobby);
-  ui.form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (lobbySession) return;
-    joinQueue(ui.name.value.trim().slice(0, 12) || 'Pilot', { create: e.submitter === el('create') });
-  });
   addEventListener('keydown', (e) => {
     if (e.code === 'KeyO' && G.state === 'title' && e.target?.tagName !== 'INPUT') openLobby();
     if (e.code === 'Escape' && G.state === 'lobby') closeLobby();
@@ -2345,7 +2330,6 @@ if (location.hash.startsWith('#room=')) {
   history.replaceState(null, '', location.pathname + location.search);
   G.state = 'lobby';
   ui.lobby.hidden = false;
-  ui.name.value = localStorage.getItem(NAME_KEY) || '';
-  if (/^[a-f0-9-]{36}$/.test(room)) joinQueue(ui.name.value || 'Pilot', { room });
-  else lobbyText('Invalid invitation.', true);
+  if (/^[a-f0-9-]{36}$/.test(room)) connectRoom(room);
+  else lobbyText('Invalid invitation.');
 }

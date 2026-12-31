@@ -1,20 +1,8 @@
 // Star Siege matchmaking ("signaling") server for the online co-op game. Run with Bun:
 //   PORT=8787 TURN_SECRET=... TURN_HOST=example.org bun server/signal.js
 //
-// It only introduces players. A browser connects over WebSocket and sends its name. The
-// first one waits; the next one is paired with it. The server then passes the WebRTC
-// offer/answer and network candidates between the two, and the game itself runs peer to
-// peer. The WebSocket stays open so a player hears at once when the other one leaves.
-//
-// Messages (JSON), browser -> server:
-//   { type: 'join', name }        enter the queue
-//   { type: 'signal', data }      forwarded as is to the partner
-// server -> browser:
-//   { type: 'waiting' }
-//   { type: 'paired', role: 'host' | 'guest', peer: name, iceServers: [...] }
-//   { type: 'signal', data }
-//   { type: 'peer-left' }
-//   { type: 'error', message }
+// Player 1 sends create. Player 2 sends accept with the single-use room ID.
+// After pairing, relay WebRTC signaling and notify the peer on disconnect.
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.BIND || '127.0.0.1'; // Caddy in front handles https/wss
@@ -23,7 +11,6 @@ const TURN_HOST = process.env.TURN_HOST || '';
 const MAX_CLIENTS = 200;
 const MAX_MSG = 16 * 1024;
 
-let waiting = null;
 const rooms = new Map();
 
 function releaseRoom(ws) {
@@ -31,7 +18,7 @@ function releaseRoom(ws) {
   rooms.delete(ws.data.room);
   clearTimeout(ws.data.expiry);
   ws.data.room = null;
-} // the socket that waits for a partner
+}
 let clients = 0;
 
 const send = (ws, msg) => {
@@ -57,11 +44,8 @@ async function iceServers() {
   return list;
 }
 
-const cleanName = (n) => String(n || '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 12) || 'Pilot';
-
-async function join(ws, name, type, roomId) {
+async function join(ws, type, roomId) {
   if (ws.data.state !== 'new') return;
-  ws.data.name = cleanName(name);
   ws.data.state = 'waiting';
   if (type === 'create') {
     const room = crypto.randomUUID();
@@ -74,22 +58,18 @@ async function join(ws, name, type, roomId) {
     send(ws, { type: 'invite', room });
     return;
   }
-  const host = type === 'accept' ? rooms.get(roomId) : waiting;
+  const host = rooms.get(roomId);
   if (host && host.readyState === 1) {
-    if (type === 'accept') releaseRoom(host);
-    else waiting = null;
+    releaseRoom(host);
     host.data.partner = ws;
     ws.data.partner = host;
     host.data.state = ws.data.state = 'paired';
     const ice = await iceServers();
-    send(host, { type: 'paired', role: 'host', peer: ws.data.name, iceServers: ice });
-    send(ws, { type: 'paired', role: 'guest', peer: host.data.name, iceServers: ice });
-    log(`paired ${host.data.name} + ${ws.data.name}`);
-  } else if (type === 'accept') {
-    send(ws, { type: 'expired' });
+    send(host, { type: 'paired', role: 'host', peer: 'Player 2', iceServers: ice });
+    send(ws, { type: 'paired', role: 'guest', peer: 'Player 1', iceServers: ice });
+    log('paired');
   } else {
-    waiting = ws;
-    send(ws, { type: 'waiting' });
+    send(ws, { type: 'expired' });
   }
 }
 
@@ -105,7 +85,7 @@ const server = Bun.serve({
     if (url.pathname === '/health') return new Response('ok');
     if (url.pathname === '/ws') {
       if (clients >= MAX_CLIENTS) return new Response('busy', { status: 503 });
-      if (srv.upgrade(req, { data: { state: 'new', name: '', partner: null } })) return undefined;
+      if (srv.upgrade(req, { data: { state: 'new', partner: null } })) return undefined;
       return new Response('upgrade failed', { status: 400 });
     }
     return new Response('Star Siege signaling server', { status: 404 });
@@ -123,14 +103,14 @@ const server = Bun.serve({
       } catch {
         return;
       }
-      if (['join', 'create', 'accept'].includes(msg?.type)) join(ws, msg.name, msg.type, msg.room);
+      if (msg?.type === 'join') ws.close(1008, 'Invitation required');
+      else if (['create', 'accept'].includes(msg?.type)) join(ws, msg.type, msg.room);
       else if (msg?.type === 'signal' && ws.data.partner) send(ws.data.partner, { type: 'signal', data: msg.data });
       else if (msg?.type === 'ping') send(ws, { type: 'pong' });
     },
     close(ws) {
       clients -= 1;
       releaseRoom(ws);
-      if (waiting === ws) waiting = null;
       const p = ws.data.partner;
       if (p) {
         p.data.partner = null;

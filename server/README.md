@@ -1,7 +1,7 @@
 # Online co-op server
 
 `signal.js` is the matchmaking ("signaling") server for the online 2-player mode. It pairs the
-first two players in the queue and passes the WebRTC connection details between them; the game
+host and invited guest and passes the WebRTC connection details between them; the game
 itself then runs peer to peer between the two browsers.
 
 On the VPS:
@@ -23,8 +23,8 @@ For a local test run `PORT=18787 TURN_HOST=localhost TURN_SECRET=test bun server
 and `bun server/smoke.js` in another terminal. This checks credential issuance only.
 After setup verify /health, a two-browser game and a relay-only connection.
 
-Private invitations use WebSocket messages `create` and `accept` with the same name field as public `join`.
+Private invitations use WebSocket messages `create` and `accept` with fixed names Player 1 and Player 2.
 The host receives an `invite` with a random room UUID, which the guest sends in `accept.room`.
 The first guest consumes it. Host disconnect, server restart or ten minutes of waiting invalidate it.
-Invalid invitations receive `expired` and never enter public matchmaking.
+Invalid invitations receive `expired` and legacy public matchmaking requests are rejected.
 Run `bun test server/rooms.test.js` against the local test instance above.

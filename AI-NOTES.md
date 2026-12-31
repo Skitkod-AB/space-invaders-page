@@ -109,3 +109,8 @@
 - Keep Quick Play. Create Game renders an invitation with vendored MIT QRCode.js 1.0.0 and offers Copy Link. Scanning auto-joins as saved pilot or Pilot.
 - Single-use random room IDs in URL fragments expire after 10 minutes or host departure. Separate protocol from public matchmaking. Deploy server/signal.js before using invitations.
 - Local Chromium decoded the rendered QR, connected two WebRTC peers and rejected reuse. Bun tests cover room isolation, cancellation and public matching.
+
+## 2026-12-31 invitation-only multiplayer
+- Supersedes Quick Play and saved names. The online button creates a room directly. Host is Player 1, guest Player 2. Server rejects legacy public joins. Invitation messages remain compatible with v0.41.
+- Landscape phones use a full-height QR with side controls. Desktop keeps stacked controls. Inline Google Material Icons are covered by MATERIAL-ICONS-LICENSE.txt.
+- Tested room isolation, legacy rejection, cancellation, TURN credential issuance, QR decoding on desktop and phone layouts, and two-tab WebRTC.

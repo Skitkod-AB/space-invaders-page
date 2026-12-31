@@ -26,22 +26,17 @@ async function player(type, room) {
   return () => messages.length ? messages.shift() : new Promise(resolve => { pending = resolve; });
 }
 
-test('private rooms are isolated from Quick Play and each other', async () => {
+test('rooms are isolated and player names are fixed', async () => {
   const first = await player('create');
   const a = await first();
   const second = await player('create');
   const b = await second();
   expect(a.room).not.toBe(b.room);
-  const publicHost = await player('join');
-  expect((await publicHost()).type).toBe('waiting');
   const guest = await player('accept', b.room);
-  expect((await guest()).role).toBe('guest');
-  expect((await second()).role).toBe('host');
+  expect(await guest()).toMatchObject({role: 'guest', peer: 'Player 1'});
+  expect(await second()).toMatchObject({role: 'host', peer: 'Player 2'});
   const retry = await player('accept', b.room);
   expect((await retry()).type).toBe('expired');
-  const random = await player('join');
-  expect((await random()).role).toBe('guest');
-  expect((await publicHost()).role).toBe('host');
   const other = await player('accept', a.room);
   expect((await other()).role).toBe('guest');
   expect((await first()).role).toBe('host');
@@ -57,4 +52,12 @@ test('leaving the lobby cancels the invitation', async () => {
   });
   const guest = await player('accept', room);
   expect((await guest()).type).toBe('expired');
+});
+
+test('legacy public matchmaking is disabled', async () => {
+  const ws = new WebSocket('ws://127.0.0.1:18787/ws');
+  clients.push(ws);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'join' }));
+  const code = await new Promise(resolve => { ws.onclose = e => resolve(e.code); });
+  expect(code).toBe(1008);
 });

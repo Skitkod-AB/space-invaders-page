@@ -11,7 +11,7 @@ export const SIGNAL_URL = params.get('signal')
 
 const CONNECT_TIMEOUT = 25000; // ms to get the peer-to-peer link up after pairing
 
-// handlers: onWaiting(), onPaired({ role, peer }), onOpen(), onMessage(msg), onClose(reason)
+// handlers: onInvite(room), onPaired({ role, peer }), onOpen(), onMessage(msg), onClose(reason)
 // reason: 'left' (the other player closed the game), 'lost' (connection dropped),
 // 'failed' (could not connect), 'server' (matchmaking server unreachable)
 export function connect(name, handlers, opts = {}) {
@@ -137,9 +137,9 @@ export function connect(name, handlers, opts = {}) {
     return session;
   }
   ws.onopen = () => {
-    const type = opts.room ? 'accept' : opts.create ? 'create' : 'join';
+    const type = opts.room ? 'accept' : 'create';
     ws.send(JSON.stringify({ type, name, room: opts.room }));
-    if (type !== 'join') timeoutT = setTimeout(() => finish('server'), 10000);
+    timeoutT = setTimeout(() => finish('server'), 10000);
     pingT = setInterval(() => ws.readyState === 1 && ws.send('{"type":"ping"}'), 30000);
   };
   ws.onerror = () => {
@@ -162,11 +162,10 @@ export function connect(name, handlers, opts = {}) {
       clearTimeout(timeoutT);
       return handlers.onInvite(msg.room);
     }
-    if (msg.type === 'waiting') handlers.onWaiting?.();
-    else if (msg.type === 'paired') {
+    if (msg.type === 'paired') {
       clearTimeout(timeoutT);
       session.role = msg.role;
-      session.peer = msg.peer;
+      session.peer = msg.role === 'host' ? 'Player 2' : 'Player 1';
       handlers.onPaired?.({ role: msg.role, peer: msg.peer });
       startPeer(msg.iceServers || []).catch(() => finish('failed'));
     } else if (msg.type === 'signal') {
