@@ -188,26 +188,26 @@ const SOUNDS = {
     else melody([84], { len: 0.1, vol: 0.1 });
   },
   // Beam cannon charging: a rising whine with a growing rumble
-  beamCharge() {
+  beamCharge(duration = 0.2) {
     const t = ac.currentTime;
     const o = ac.createOscillator();
     const f = ac.createBiquadFilter();
     const g = ac.createGain();
     o.type = 'sawtooth';
     o.frequency.setValueAtTime(90, t);
-    o.frequency.exponentialRampToValueAtTime(1100, t + 0.45);
+    o.frequency.exponentialRampToValueAtTime(1100, t + duration);
     f.type = 'lowpass';
     f.frequency.setValueAtTime(400, t);
-    f.frequency.exponentialRampToValueAtTime(5000, t + 0.45);
+    f.frequency.exponentialRampToValueAtTime(5000, t + duration);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.13, t + 0.42);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    g.gain.exponentialRampToValueAtTime(0.13, t + duration * 0.92);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + duration + 0.03);
     o.connect(f);
     f.connect(g);
     g.connect(master);
     o.start(t);
-    o.stop(t + 0.55);
-    noise({ dur: 0.45, vol: 0.12, f0: 200, f1: 1600, attack: 0.3 });
+    o.stop(t + duration + 0.08);
+    noise({ dur: duration, vol: 0.12, f0: 200, f1: 1600, attack: duration * 0.7 });
   },
   // Beam cannon blast: a roaring, sustained burst with a deep boom under it
   beamFire() {

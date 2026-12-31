@@ -126,3 +126,8 @@
 ## 2026-12-31 compact QR border
 - Reduced white padding by 62.5% at fixed outer size. This leaves less than the usual four-module quiet zone. Chromium screenshots decoded at four sizes, physical camera performance remains unverified.
 - Reduced the outer QR corner radius from 5% to 2% while keeping the compact padding.
+
+## 2026-12-31 beam cannon
+- Five charges with blue lights on the ship-colored cannon. Three seconds between triggers per player, tracked on the host and sent in snapshots. Touch shows a clockwise cooldown sweep and keyboard play shows remaining seconds.
+- Charge and its sound take 0.2s. Movement resumes at 0.8s when the full blast ends. Fade and one-second waves continue at the firing position. Empty cannons eject then, using a reliable co-op effect.
+- Chromium checks covered solo, local co-op and two WebRTC tabs including guest cooldown and ejection on both peers.

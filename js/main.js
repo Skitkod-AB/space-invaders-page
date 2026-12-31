@@ -89,12 +89,13 @@ const BOSS_DROPS = { shot: 0.56, shield: 0.3, beam: 0.12, life: 0.02 };
 // Glorp and enemy shot in its path and takes a third off the boss, then fades into
 // vertical sine waves that relax, thin out and fade (the same waves, reversed, build up
 // while it charges).
-const MAX_BEAMS = 3;
-const BEAM_CHARGE = 0.45; // thin targeting line and rising shake
+const MAX_BEAMS = 5;
+const BEAM_COOLDOWN = 3;
+const BEAM_CHARGE = 0.2; // thin targeting line and rising shake
 const BEAM_HOLD = 0.6; // full blast
 const BEAM_FADE = 0.3;
 const BEAM_AFTER = 1.0; // the waves left behind after the full blast
-const BEAM_LOCK = BEAM_CHARGE + BEAM_HOLD + BEAM_FADE; // the fighter holds still this long
+const BEAM_LOCK = BEAM_CHARGE + BEAM_HOLD; // free to move during the fade and waves
 const beamLocked = (p) => !!p.beamFx && p.beamFx.t < BEAM_LOCK;
 const BEAM_W = 46;
 const BEAM_BOSS_DMG = 20; // a third of the boss (BOSS_HP = 60)
@@ -163,6 +164,7 @@ let boss = null;
 let pShots = [];
 let eShots = [];
 let particles = [];
+let casings = [];
 let alienFireT = 0;
 let flashes = []; // muzzle flashes that stick to the fighter or the boss
 let blasts = []; // fire-ball explosions and shock rings
@@ -185,6 +187,7 @@ function makePlayer(idx, name) {
     slots: START_SHOT_SLOTS, // shot slots, raised by bonus items
     shield: false,
     shieldPop: null, // the shield tearing apart after a hit
+    beamCool: 0,
     beams: 0, // beam cannon shots in stock
     beamFx: null, // { t, x, y } while the beam cannon is firing (y = barrel tip)
     out: false, // dead with no ship left in the shared stock to come back with
@@ -237,6 +240,7 @@ function newGame() {
   const names = NET ? [NET.myName, NET.peer] : ['P1', 'P2'];
   players = G.coop ? [makePlayer(0, names[0]), makePlayer(1, names[1])] : [makePlayer(0, '')];
   particles = [];
+  casings = [];
   startLevel(START_LEVEL);
 }
 
@@ -538,6 +542,7 @@ function startOnline(session, myName) {
     eShots = [];
     items = [];
     particles = [];
+    casings = [];
     snaps = [];
     fxQueue = [];
     guestPos = null;
@@ -594,7 +599,7 @@ function snapshot() {
       G.banner, G.subBanner, G.menuLock > 0 ? 1 : 0],
     p: players.map((p) => [r1(p.x), r1(p.y), p.dead > 0 ? 1 : 0, r3(Math.max(0, p.boom)), r3(p.inv),
       r3(p.glint), p.shield ? 1 : 0, p.shieldPop ? [r3(p.shieldPop.t), r1(p.shieldPop.hx), r1(p.shieldPop.hy)] : 0,
-      p.slots, p.score, p.out ? 1 : 0, p.spawn, p.beams, p.beamFx ? [r3(p.beamFx.t), r1(p.beamFx.x), r1(p.beamFx.y)] : 0]),
+      p.slots, p.score, p.out ? 1 : 0, p.spawn, p.beams, p.beamFx ? [r3(p.beamFx.t), r1(p.beamFx.x), r1(p.beamFx.y)] : 0, r3(p.beamCool)]),
     a: aliens.map((a) => (a.alive ? (a.hit > 0 ? 'abc' : '012')[a.type] : '.')).join(''),
     f: aliens.length ? [r1(form.x), r1(form.y), r3(form.anim)] : 0,
     b: boss ? [r1(boss.x), r1(boss.y), boss.hp, r3(boss.flash), r3(boss.glint), r1(boss.jx), r3(boss.t)] : 0,
@@ -675,6 +680,7 @@ function applySnapshot(s0, s1, a) {
     p.score = q1[9];
     p.out = !!q1[10];
     p.beams = q1[12];
+    p.beamCool = q1[14] ?? 0;
     p.beamFx = q1[13] ? { t: q1[13][0], x: q1[13][1], y: q1[13][2] } : null;
   });
 
@@ -834,7 +840,19 @@ function shapePoint(img, x, y, w, h) {
   return [x + rand(0.3, 0.7) * w, y + rand(0.3, 0.7) * h];
 }
 
+function ejectCannon(x, y, idx, direction) {
+  emit('e', [x, y, idx, direction]);
+  casings.push({ x, y, idx, direction, t: 0 });
+}
+
 function updateEffects(dt) {
+  for (const c of casings) {
+    c.t += dt;
+    // Kick sideways and up, then tumble down through the star field.
+    c.x += c.direction * 145 * Math.exp(-3 * c.t) * dt;
+    c.y += Math.min(140, -90 + 320 * c.t) * dt;
+  }
+  casings = casings.filter(c => c.y < H + 22);
   for (const f of flashes) f.t += dt;
   flashes = flashes.filter((f) => f.t < f.max);
   for (const b of blasts) b.t += dt;
@@ -935,6 +953,7 @@ function updatePlayers(dt, canFire) {
 }
 
 function updatePlayer(p, dt, canFire) {
+  p.beamCool = Math.max(0, p.beamCool - dt);
   p.glint = Math.max(0, p.glint - dt);
   if (p.boom > 0) {
     p.boom -= dt;
@@ -984,10 +1003,11 @@ function updatePlayer(p, dt, canFire) {
   p.grace = Math.max(0, p.grace - dt);
   p.cool -= dt;
 
-  if (canFire && p.in.beam && p.beams > 0 && !p.beamFx) {
+  if (canFire && p.in.beam && p.beams > 0 && p.beamCool <= 0 && !p.beamFx) {
     p.beams -= 1;
+    p.beamCool = BEAM_COOLDOWN;
     p.beamFx = { t: 0, x: p.x + PW / 2, y: p.y - 6 };
-    sfx('beamCharge');
+    sfx('beamCharge', BEAM_CHARGE);
     return;
   }
   const inFlight = pShots.filter((s) => s.owner === p.idx).length;
@@ -1055,6 +1075,7 @@ function updateBeam(p, dt) {
   }
   if (t0 < BEAM_CHARGE + BEAM_HOLD) {
     // the beam dissolves into relaxing waves (drawn in drawBeam)
+    if (!p.beams) ejectCannon(b.x, b.y + 9, p.idx, b.x < W / 2 ? 1 : -1);
     sfx('shimmer');
   }
   if (b.t >= BEAM_CHARGE + BEAM_HOLD + BEAM_AFTER) p.beamFx = null;
@@ -1479,7 +1500,7 @@ function sfx(name, arg = 0) {
   play(name, arg);
 }
 
-const FX = { x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt, a: play };
+const FX = { e: ejectCannon, x: explode, m: addMuzzle, b: addBlast, r: addShockRing, s: shellShards, u: popupAt, a: play };
 
 function collect(p, it) {
   const color = ITEM_COLORS[it.kind];
@@ -1670,6 +1691,9 @@ function draw() {
   drawAliens();
   drawBoss();
   drawItems();
+  for (const c of casings) {
+    drawCannon(c.x, c.y, c.idx, 0, 0, c.direction * c.t * 7);
+  }
   drawPlayers();
   drawShots();
   drawBeams();
@@ -1816,36 +1840,65 @@ function drawPlayer(p) {
   drawGlint(img, p.x, p.y, PW, PH, (p.glint / 0.09) * 0.55);
   if (p.shield) drawShield(p);
   if (p.shieldPop) drawShieldPop(p);
-  if (p.beams > 0 || p.beamFx) drawCannon(p);
+  if (p.beams > 0 || beamLocked(p)) {
+    const charge = beamLocked(p) ? Math.min(1, p.beamFx.t / BEAM_CHARGE) : 0;
+    drawCannon(p.x + PW / 2, p.y + 3, p.idx, p.beams, charge);
+  }
 }
 
-// The beam cannon add-on: a barrel along the fighter's spine with a glowing muzzle.
-function drawCannon(p) {
-  const cx = p.x + PW / 2;
-  const top = p.y - 6;
-  const charge = p.beamFx ? clamp(p.beamFx.t / BEAM_CHARGE, 0, 1) : 0;
-  const g = ctx.createLinearGradient(cx - 3, 0, cx + 3, 0);
-  g.addColorStop(0, '#3a2a55');
-  g.addColorStop(0.5, '#e9dcff');
-  g.addColorStop(1, '#3a2a55');
-  ctx.fillStyle = g;
-  ctx.fillRect(cx - 2.5, top, 5, 16);
-  ctx.fillStyle = '#ff4f6d';
-  ctx.fillRect(cx - 3.5, top + 9, 7, 2.5);
-  ctx.fillRect(cx - 3.5, top + 2, 7, 2);
-  // Muzzle glow: pulses while armed, swells while charging
-  const pulse = 0.55 + 0.45 * Math.sin(G.time * 6);
-  const r = 4 + pulse * 2 + charge * 9;
+// A stepped muzzle and swept shoulders, with a recessed blue charge strip.
+function drawCannon(x, y, idx, stock, charge, angle = 0) {
   ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const m = ctx.createRadialGradient(cx, top, 0, cx, top, r);
-  m.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
-  m.addColorStop(0.4, p.beamFx ? BEAM_COLORS[p.idx] : '#ff4f6d');
-  m.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = m;
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  const rim = idx ? '#874510' : '#14547d';
+  const hull = ctx.createLinearGradient(-14, 0, 14, 0);
+  hull.addColorStop(0, rim);
+  hull.addColorStop(0.28, PLAYER_COLORS[idx]);
+  hull.addColorStop(0.5, '#fff');
+  hull.addColorStop(0.72, PLAYER_COLORS[idx]);
+  hull.addColorStop(1, rim);
+  ctx.fillStyle = hull;
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.arc(cx, top, r, 0, Math.PI * 2);
+  ctx.moveTo(-4, -9);
+  ctx.lineTo(4, -9);
+  ctx.lineTo(5, -4);
+  ctx.lineTo(14, 0);
+  ctx.lineTo(14, 7);
+  ctx.lineTo(6, 5);
+  ctx.lineTo(0, 9);
+  ctx.lineTo(-6, 5);
+  ctx.lineTo(-14, 7);
+  ctx.lineTo(-14, 0);
+  ctx.lineTo(-5, -4);
+  ctx.closePath();
   ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#04152e';
+  ctx.fillRect(-3, -8, 6, 2);
+  ctx.beginPath();
+  ctx.roundRect(-12.5, -1.5, 25, 6, 3);
+  ctx.fill();
+  for (let i = 0; i < stock; i++) {
+    const dx = (i - (stock - 1) / 2) * 4.8;
+    ctx.fillStyle = '#198bff';
+    ctx.beginPath();
+    ctx.arc(dx, 1.5, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8ff4ff';
+    ctx.fillRect(dx - 1, 0.4, 2, 1.5);
+  }
+  if (charge) {
+    const r = 3 + charge * 9;
+    const glow = ctx.createRadialGradient(0, -9, 0, 0, -9, r);
+    glow.addColorStop(0, '#fff');
+    glow.addColorStop(0.4, BEAM_COLORS[idx]);
+    glow.addColorStop(1, 'transparent');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-r, -9 - r, 2 * r, 2 * r);
+  }
   ctx.restore();
 }
 
@@ -2220,8 +2273,9 @@ function drawSlots(p, edge, side) {
   if (side === 'right') text('SHOTS', x0 - 8, H - 12, 12, '#9aa4c8', 'right');
   else text('SHOTS', edge, H - 12, 12, '#9aa4c8', 'left');
   if (p.beams > 0) {
-    const label = `BEAM x${p.beams}${input.touch ? '' : ' (B)'}`;
-    text(label, edge, H - 32, 12, '#ff6f88', side, 6);
+    const hint = p.beamCool > 0 ? `  ${p.beamCool.toFixed(1)}s` : ' (B)';
+    const label = `BEAM x${p.beams}${input.touch ? '' : hint}`;
+    text(label, edge, H - 32, 12, PLAYER_COLORS[p.idx], side, 6);
   }
   const glow = PLAYER_COLORS[p.idx];
   for (let i = 0; i < p.slots; i++) {
@@ -2356,7 +2410,7 @@ function frame(now) {
   if (NET?.role === 'host') hostSend(dt);
   syncOnlineButton();
   const mine = players[NET ? NET.me : 0];
-  showBeamButton(!!mine && mine.beams > 0 && !isMenu() && mine.dead <= 0);
+  showBeamButton(!!mine && mine.beams > 0 && !isMenu() && mine.dead <= 0, (mine?.beamCool || 0) / BEAM_COOLDOWN);
   draw();
 }
 requestAnimationFrame(frame);

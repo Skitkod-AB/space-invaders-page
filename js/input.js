@@ -41,8 +41,12 @@ export function pollInput() {
 }
 
 // The BEAM button only shows on phones while the beam cannon is armed.
-export function showBeamButton(on) {
-  if (beamBtn && beamBtn.hidden === on) beamBtn.hidden = !on;
+export function showBeamButton(on, remaining) {
+  if (!beamBtn) return;
+  if (beamBtn.hidden === on) beamBtn.hidden = !on;
+  if (!on) return;
+  beamBtn.classList.toggle('cooling', remaining > 0);
+  if (remaining > 0) beamBtn.style.setProperty('--ready', (1 - remaining) * 360 + 'deg');
 }
 
 // One player's share of the keyboard, for two players on one keyboard (?local2).
