@@ -227,7 +227,7 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
   border-radius: 5%;
   margin: auto;
   background: white;
-  padding: var(--quiet-zone, 8%);
+  padding: var(--quiet-zone, 3%);
   box-sizing: border-box;
 }
 #qr img, #qr canvas { width: 100%; height: auto; image-rendering: pixelated; }

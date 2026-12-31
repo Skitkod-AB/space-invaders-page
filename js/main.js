@@ -472,9 +472,9 @@ function connectRoom(room) {
       const qr = el('qr');
       qr.replaceChildren();
       const code = new QRCode(qr, { text: url.href, width: 768, height: 768, correctLevel: QRCode.CorrectLevel.H });
-      // Preserve four blank modules on each side regardless of URL length.
+      // Keep 37.5% of the previous four-module border at the same outer size.
       const modules = code._oQRCode.getModuleCount();
-      qr.style.setProperty('--quiet-zone', `${400 / (modules + 8)}%`);
+      qr.style.setProperty('--quiet-zone', `${150 / (modules + 8)}%`);
       qr.append(mascot);
     },
     onPaired: (info) => {

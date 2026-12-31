@@ -122,3 +122,6 @@
 ## 2026-12-31 invitation refinement
 - Stack Scan to join, remaining minutes, Copy Link and Back on the left. The QR on the right has rounded outer corners and a four-module quiet zone calculated from the vendored QRCode.js matrix.
 - Countdown uses elapsed time since invite receipt so a background tab catches up. Server still enforces the ten-minute deadline. Chromium scans and simulated minute transitions passed.
+
+## 2026-12-31 compact QR border
+- Reduced white padding by 62.5% at fixed outer size. This leaves less than the usual four-module quiet zone. Chromium screenshots decoded at four sizes, physical camera performance remains unverified.
