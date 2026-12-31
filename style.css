@@ -224,7 +224,7 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
 #qr {
   position: relative;
   width: 100%;
-  border-radius: 5%;
+  border-radius: 2%;
   margin: auto;
   background: white;
   padding: var(--quiet-zone, 3%);

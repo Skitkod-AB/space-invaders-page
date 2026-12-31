@@ -125,3 +125,4 @@
 
 ## 2026-12-31 compact QR border
 - Reduced white padding by 62.5% at fixed outer size. This leaves less than the usual four-module quiet zone. Chromium screenshots decoded at four sizes, physical camera performance remains unverified.
+- Reduced the outer QR corner radius from 5% to 2% while keeping the compact padding.
