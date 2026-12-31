@@ -88,10 +88,14 @@ body.touch #controls { display: block; }
 
 #beam-btn {
   position: fixed;
-  right: calc(10% + 6px);
-  top: calc(70% - 150px);
-  width: 76px;
-  height: 76px;
+  /* Match Pause's safe right edge and leave a gap above Fire on short screens. */
+  right: max(8px, env(safe-area-inset-right));
+  bottom: calc(30% + 65px);
+  --beam-size: clamp(52px, 70dvh - 125px, 82px);
+  box-sizing: border-box;
+  width: var(--beam-size);
+  height: var(--beam-size);
+  transform-origin: right center;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(255, 120, 150, 0.55), rgba(255, 60, 100, 0.2));
   border: 3px solid rgba(255, 150, 180, 0.9);
