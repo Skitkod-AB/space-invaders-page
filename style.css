@@ -223,10 +223,11 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
 #invite-link { width: 95%; user-select: text; -webkit-user-select: text; }
 #qr {
   position: relative;
-  width: min(52dvh, 256px, 100%);
+  width: 100%;
+  border-radius: 5%;
   margin: auto;
   background: white;
-  padding: min(5dvh, 24px);
+  padding: var(--quiet-zone, 8%);
   box-sizing: border-box;
 }
 #qr img, #qr canvas { width: 100%; height: auto; image-rendering: pixelated; }
@@ -249,42 +250,39 @@ body:has(#lobby:not([hidden])) #game {
 }
 body:has(#lobby:not([hidden])) :is(#mute-btn, #controls) { visibility: hidden; }
 
-@media (orientation: landscape) and (pointer: coarse), (orientation: landscape) and (max-height: 480px) {
-  #lobby-panel:has(#invite:not([hidden])) {
-    display: grid;
-    --edge: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
-    --gap: max(12px, 4dvh, env(safe-area-inset-bottom), env(safe-area-inset-top));
-    grid-template-columns: 1fr min(100dvh - 2 * var(--gap), 100% - 248px) 1fr;
-    column-gap: 8px;
-    align-items: center;
-    justify-items: center;
-    width: 100%;
-    height: 100dvh;
-    max-height: none;
-    padding: var(--gap) var(--edge);
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-  }
-  #invite:not([hidden]) { display: contents; }
-  #invite:not([hidden]) ~ #lobby-back { grid-area: 1 / 1; }
-  #qr { grid-area: 1 / 2; width: 100%; padding: 9%; }
-  #copy { grid-area: 1 / 3; }
-  #lobby-panel:has(#invite:not([hidden])) button {
-    margin: 0;
-    width: min(100%, 168px);
-    min-height: 52px;
-    padding: 8px 4px;
-    font-size: clamp(12px, 1.65vw, 15px);
-    white-space: nowrap;
-  }
-  #lobby-panel:has(#invite:not([hidden])) p {
-    grid-area: 1 / 1;
-    max-width: 16ch;
-    margin: 0;
-    align-self: end;
-    font-size: 12px;
-    padding: 0 4px;
-  }
-  #invite-link { grid-area: 1 / 3; align-self: end; margin-bottom: 12px; min-width: 0; }
+#lobby-panel:has(#invite:not([hidden])) {
+  --edge: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --gap: max(12px, 4dvh, env(safe-area-inset-bottom), env(safe-area-inset-top));
+  display: grid;
+  justify-content: center;
+  grid-template-columns: minmax(0, 260px) min(420px, 55%, 100dvh - 2 * var(--gap));
+  column-gap: clamp(16px, 5vw, 64px);
+  align-items: center;
+  justify-items: center;
+  width: min(100%, 840px);
+  padding: var(--gap) var(--edge);
+  max-height: 100dvh;
+  background: transparent;
+  border: 0;
 }
+#invite-actions { width: 100%; min-width: 0; }
+#lobby-panel:has(#invite:not([hidden])) #invite-actions { max-width: 260px; }
+#lobby-panel:has(#invite:not([hidden])) p {
+  margin-bottom: clamp(12px, 5dvh, 24px);
+  font-size: clamp(15px, 2vw, 19px);
+  text-wrap: balance;
+}
+#lobby-text strong {
+  display: block;
+  font-size: 1.3em;
+  color: #ffc56b;
+  margin-bottom: 4px;
+}
+#lobby-panel:has(#invite:not([hidden])) button {
+  min-height: 44px;
+  margin-top: clamp(6px, 3dvh, 12px);
+  padding: 8px 2px;
+  font-size: clamp(12px, 1.8vw, 15px);
+}
+#invite-link { margin-top: 6px; }
+#lobby-panel:not(:has(#invite:not([hidden]))) #qr { display: none; }

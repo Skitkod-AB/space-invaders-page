@@ -118,3 +118,7 @@
 ## 2026-12-31 invitation layout
 - Landscape uses equal inline icon buttons and safe-area-aware vertical gaps. Show moving game stars without touch controls. Reuse the one-hit Glorp frames over the high-error-correction QR.
 - Tested rendered invitation decoding at five viewport sizes and two-tab WebRTC in Chromium. Physical iPhone Safari remains untested. Existing Home Screen web app mode avoids Safari toolbars.
+
+## 2026-12-31 invitation refinement
+- Stack Scan to join, remaining minutes, Copy Link and Back on the left. The QR on the right has rounded outer corners and a four-module quiet zone calculated from the vendored QRCode.js matrix.
+- Countdown uses elapsed time since invite receipt so a background tab catches up. Server still enforces the ten-minute deadline. Chromium scans and simulated minute transitions passed.

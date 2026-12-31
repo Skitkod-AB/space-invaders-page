@@ -398,6 +398,21 @@ mascot.width = 160;
 mascot.height = 160;
 const mascotCtx = mascot.getContext('2d');
 
+// Match the ten-minute room timeout in server/signal.js. Recompute from
+// the deadline so backgrounded tabs catch up on the next visible frame.
+let inviteDeadline = 0;
+let displayedMinutes = 0;
+const countdown = document.createElement('span');
+
+function updateCountdown() {
+  const minutes = Math.max(0, Math.ceil((inviteDeadline - Date.now()) / 60000));
+  if (minutes === displayedMinutes) return;
+  displayedMinutes = minutes;
+  countdown.textContent = minutes
+    ? `Link expires in ${minutes} minute${minutes === 1 ? '' : 's'}`
+    : 'Link expired';
+}
+
 function drawInviteAlien() {
   const frames = SPR.alien[0];
   const sprite = frames[Math.floor(G.time * 0.9 * frames.length) % frames.length];
@@ -443,7 +458,11 @@ function connectRoom(room) {
   lobbySession = connect(name, {
     onMessage: (msg) => onNetMessage(msg),
     onInvite: (room) => {
-      lobbyText('Scan to join • Link expires in 10 minutes');
+      inviteDeadline = Date.now() + 10 * 60000;
+      const heading = document.createElement('strong');
+      heading.textContent = 'Scan to join';
+      ui.text.replaceChildren(heading, countdown);
+      updateCountdown();
       const url = new URL(location.pathname, location.origin);
       url.hash = 'room=' + room;
       el('invite-link').value = url.href;
@@ -452,7 +471,10 @@ function connectRoom(room) {
       el('invite').hidden = false;
       const qr = el('qr');
       qr.replaceChildren();
-      new QRCode(qr, { text: url.href, width: 768, height: 768, correctLevel: QRCode.CorrectLevel.H });
+      const code = new QRCode(qr, { text: url.href, width: 768, height: 768, correctLevel: QRCode.CorrectLevel.H });
+      // Preserve four blank modules on each side regardless of URL length.
+      const modules = code._oQRCode.getModuleCount();
+      qr.style.setProperty('--quiet-zone', `${400 / (modules + 8)}%`);
       qr.append(mascot);
     },
     onPaired: (info) => {
@@ -1631,7 +1653,10 @@ function draw() {
   }
 
   if (G.state === 'lobby') {
-    if (!el('invite').hidden) drawInviteAlien();
+    if (!el('invite').hidden) {
+      updateCountdown();
+      drawInviteAlien();
+    }
     return;
   }
   if (G.state === 'title') {
