@@ -392,6 +392,19 @@ const ui = {
   back: el('lobby-back'),
 };
 let lobbySession = null;
+const mascot = document.createElement('canvas');
+mascot.id = 'qr-alien';
+mascot.width = 160;
+mascot.height = 160;
+const mascotCtx = mascot.getContext('2d');
+
+function drawInviteAlien() {
+  const frames = SPR.alien[0];
+  const sprite = frames[Math.floor(G.time * 0.9 * frames.length) % frames.length];
+  const height = 140 * AH / AW;
+  mascotCtx.clearRect(0, 0, 160, 160);
+  mascotCtx.drawImage(sprite, 10, (160 - height) / 2, 140, height);
+}
 
 function lobbyText(str) {
   el('invite').hidden = true;
@@ -439,7 +452,8 @@ function connectRoom(room) {
       el('invite').hidden = false;
       const qr = el('qr');
       qr.replaceChildren();
-      new QRCode(qr, { text: url.href, width: 768, height: 768, correctLevel: QRCode.CorrectLevel.M });
+      new QRCode(qr, { text: url.href, width: 768, height: 768, correctLevel: QRCode.CorrectLevel.H });
+      qr.append(mascot);
     },
     onPaired: (info) => {
       peer = info.peer;
@@ -1616,6 +1630,10 @@ function draw() {
     ctx.fillRect(s.x, s.y, sz, sz);
   }
 
+  if (G.state === 'lobby') {
+    if (!el('invite').hidden) drawInviteAlien();
+    return;
+  }
   if (G.state === 'title') {
     drawTitle();
     drawParticles();

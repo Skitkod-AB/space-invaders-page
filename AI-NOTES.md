@@ -114,3 +114,7 @@
 - Supersedes Quick Play and saved names. The online button creates a room directly. Host is Player 1, guest Player 2. Server rejects legacy public joins. Invitation messages remain compatible with v0.41.
 - Landscape phones use a full-height QR with side controls. Desktop keeps stacked controls. Inline Google Material Icons are covered by MATERIAL-ICONS-LICENSE.txt.
 - Tested room isolation, legacy rejection, cancellation, TURN credential issuance, QR decoding on desktop and phone layouts, and two-tab WebRTC.
+
+## 2026-12-31 invitation layout
+- Landscape uses equal inline icon buttons and safe-area-aware vertical gaps. Show moving game stars without touch controls. Reuse the one-hit Glorp frames over the high-error-correction QR.
+- Tested rendered invitation decoding at five viewport sizes and two-tab WebRTC in Chromium. Physical iPhone Safari remains untested. Existing Home Screen web app mode avoids Safari toolbars.

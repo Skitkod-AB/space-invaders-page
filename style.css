@@ -164,7 +164,7 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(5, 6, 15, 0.7);
+  background: transparent;
   touch-action: auto;
 }
 #lobby[hidden], #online-btn[hidden] { display: none; }
@@ -222,6 +222,7 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
 #lobby svg { width: 22px; height: 22px; fill: currentColor; }
 #invite-link { width: 95%; user-select: text; -webkit-user-select: text; }
 #qr {
+  position: relative;
   width: min(52dvh, 256px, 100%);
   margin: auto;
   background: white;
@@ -230,16 +231,38 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
 }
 #qr img, #qr canvas { width: 100%; height: auto; image-rendering: pixelated; }
 
+#qr #qr-alien {
+  position: absolute;
+  inset: 41%;
+  width: 18%;
+  height: 18%;
+  background: #10172f;
+  border-radius: 24%;
+  outline: 2px solid white;
+  image-rendering: auto;
+}
+
+/* Extend only the star field into the game's letterbox margins. */
+body:has(#lobby:not([hidden])) #game {
+  width: 100vw !important;
+  height: 100dvh !important;
+}
+body:has(#lobby:not([hidden])) :is(#mute-btn, #controls) { visibility: hidden; }
+
 @media (orientation: landscape) and (pointer: coarse), (orientation: landscape) and (max-height: 480px) {
   #lobby-panel:has(#invite:not([hidden])) {
     display: grid;
-    grid-template-columns: 1fr min(100dvh, 100vw - 120px) 1fr;
+    --edge: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
+    --gap: max(12px, 4dvh, env(safe-area-inset-bottom), env(safe-area-inset-top));
+    grid-template-columns: 1fr min(100dvh - 2 * var(--gap), 100% - 248px) 1fr;
+    column-gap: 8px;
     align-items: center;
     justify-items: center;
     width: 100%;
     height: 100dvh;
     max-height: none;
-    padding: 0;
+    padding: var(--gap) var(--edge);
+    background: transparent;
     border: 0;
     border-radius: 0;
   }
@@ -248,16 +271,17 @@ body.touch #mute-btn { right: calc(max(8px, env(safe-area-inset-right)) + 48px);
   #qr { grid-area: 1 / 2; width: 100%; padding: 9%; }
   #copy { grid-area: 1 / 3; }
   #lobby-panel:has(#invite:not([hidden])) button {
-    flex-direction: column;
     margin: 0;
-    width: min(86%, 112px);
-    min-height: 68px;
-    padding: 6px 2px;
-    font-size: 12px;
+    width: min(100%, 168px);
+    min-height: 52px;
+    padding: 8px 4px;
+    font-size: clamp(12px, 1.65vw, 15px);
+    white-space: nowrap;
   }
-  #lobby svg { width: 28px; height: 28px; }
   #lobby-panel:has(#invite:not([hidden])) p {
     grid-area: 1 / 1;
+    max-width: 16ch;
+    margin: 0;
     align-self: end;
     font-size: 12px;
     padding: 0 4px;
