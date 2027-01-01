@@ -103,6 +103,7 @@ const BEAM_W = 46;
 const BEAM_BOSS_DMG = 20; // a third of the boss (BOSS_HP = 60)
 const BEAM_COLORS = ['#8fe9ff', '#ffc56b'];
 const SHIELD_R = 27;
+const SHIELD_GREEN = '#39ff57';
 const SHIELD_ACTIVE = 1.5;
 const SHIELD_FADE = 0.38; // visual only, after protection ends
 const defending = (p) => !!p.shieldFx && p.shieldFx.t < SHIELD_ACTIVE;
@@ -1565,12 +1566,12 @@ function absorbShot(p, hx, hy) {
   const d = Math.hypot(hx - cx, hy - cy) || 1;
   const k = Math.min(1, SHIELD_R / d);
   if (defending(p)) {
-    explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#81fff0', 7, 100, 0.22);
+    explode(cx + (hx - cx) * k, cy + (hy - cy) * k, SHIELD_GREEN, 7, 100, 0.22);
     return;
   }
   p.shield = false;
   p.shieldFx = { t: 0, hx: cx + (hx - cx) * k - p.x, hy: cy + (hy - cy) * k - p.y };
-  explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#bfe6ff', 16, 150, 0.5);
+  explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#adffae', 16, 150, 0.5);
   shake(3);
   sfx('shieldBreak');
 }
@@ -2060,10 +2061,10 @@ function drawShield(p) {
   ctx.lineCap = 'round';
   // Soft glow underneath, then two thin crossing waves on top
   ctx.lineCap = 'butt';
-  waveLine(cx, cy, SHIELD_R, a0, a1, 1.6, 9, t * 7, (s) => env(s) * 0.25, 3, '#3fa8ff');
+  waveLine(cx, cy, SHIELD_R, a0, a1, 1.6, 9, t * 7, (s) => env(s) * 0.22, 1.4, SHIELD_GREEN);
   ctx.lineCap = 'round';
-  waveLine(cx, cy, SHIELD_R, a0, a1, 2.2, 14, t * 11, (s) => env(s) * 0.9, 1, '#bfeaff');
-  waveLine(cx, cy, SHIELD_R, a0, a1, 1.3, 23, -t * 15, (s) => env(s) * 0.6, 0.8, '#ffffff');
+  waveLine(cx, cy, SHIELD_R, a0, a1, 2.2, 14, t * 11, (s) => env(s) * 1, 0.75, SHIELD_GREEN);
+  waveLine(cx, cy, SHIELD_R, a0, a1, 1.3, 23, -t * 15, (s) => env(s) * 0.8, 0.55, '#afffb0');
   ctx.restore();
 }
 
@@ -2081,11 +2082,11 @@ function drawShieldField(pl) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = (0.32 + pulse * 0.15) * (1 - outward);
+  ctx.globalAlpha = (0.16 + pulse * 0.09) * (1 - outward);
   const rim = ctx.createRadialGradient(0, 0, radius * 0.58, 0, 0, radius + 4);
-  rim.addColorStop(0, 'rgba(0,100,255,0)');
-  rim.addColorStop(0.75, '#128cff');
-  rim.addColorStop(1, 'rgba(0,225,255,0)');
+  rim.addColorStop(0, 'rgba(0,255,60,0)');
+  rim.addColorStop(0.75, SHIELD_GREEN);
+  rim.addColorStop(1, 'rgba(0,255,60,0)');
   ctx.fillStyle = rim;
   ctx.fillRect(-radius - 4, -radius - 4, 2 * radius + 8, 2 * radius + 8);
 
@@ -2094,25 +2095,25 @@ function drawShieldField(pl) {
     const r = radius + dir * (0.6 + outward * 3);
     const amplitude = (1.7 + pulse) * (1 - outward * 0.75);
     ctx.beginPath();
-    for (let i = 0; i < 128; i++) {
-      const a = i * Math.PI / 64;
-      const d = r + amplitude * Math.sin(a * (dir > 0 ? 9 : 13) + dir * t * 24);
+    for (let i = 0; i < 256; i++) {
+      const a = i * Math.PI / 128;
+      const d = r + amplitude * Math.sin(a * (dir > 0 ? 17 : 23) + dir * t * 41);
       ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d);
     }
     ctx.closePath();
-    ctx.strokeStyle = '#168aff';
-    ctx.globalAlpha = 0.23 * fade;
-    ctx.lineWidth = 4 * fade;
+    ctx.strokeStyle = SHIELD_GREEN;
+    ctx.globalAlpha = 0.18 * fade;
+    ctx.lineWidth = 1.55 * fade;
     ctx.stroke();
-    ctx.strokeStyle = dir > 0 ? '#78ffdc' : '#b5ebff';
-    ctx.globalAlpha = fade * (0.78 + 0.2 * pulse);
-    ctx.lineWidth = (dir > 0 ? 1.6 : 1.1) * fade;
+    ctx.strokeStyle = dir > 0 ? SHIELD_GREEN : '#86ff83';
+    ctx.globalAlpha = fade * (0.92 + 0.08 * pulse);
+    ctx.lineWidth = (dir > 0 ? 0.72 : 0.55) * fade;
     ctx.stroke();
   }
   // Opposing highlights race away from the first point of contact.
-  ctx.strokeStyle = '#fff';
+  ctx.strokeStyle = '#caffbc';
   ctx.globalAlpha = fade * (1 - outward);
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 0.8;
   ctx.lineCap = 'round';
   for (const dir of [-1, 1]) {
     const a = impact + dir * t * 5;
@@ -2137,7 +2138,7 @@ function drawChargeLight(x, y, radius) {
   ctx.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
 }
 
-const ITEM_COLORS = { shot: '#7fd8ff', shield: '#5dffc8', beam: CHARGE_BLUE, life: '#ffd23c' };
+const ITEM_COLORS = { shot: '#7fd8ff', shield: SHIELD_GREEN, beam: CHARGE_BLUE, life: '#ffd23c' };
 
 function drawItems() {
   for (const it of items) {
