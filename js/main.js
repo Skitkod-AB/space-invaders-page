@@ -77,7 +77,7 @@ const COOP_MAX_LIVES = 8;
 const PLAYER_COLORS = ['#8fe3ff', '#ffc56b'];
 
 // Bonus items. A Glorp sometimes drops one when it dies; each hit on the boss may drop one.
-// shot = one more shot slot (up to 8), shield = blocks one enemy projectile, life = 1UP.
+// shot = one more shot slot (up to 8), shield = timed projectile defense, life = 1UP.
 const ITEM_R = 10;
 const ITEM_FALL = 75; // px per second
 const ALIEN_DROP_CHANCE = 0.084;
@@ -103,7 +103,9 @@ const BEAM_W = 46;
 const BEAM_BOSS_DMG = 20; // a third of the boss (BOSS_HP = 60)
 const BEAM_COLORS = ['#8fe9ff', '#ffc56b'];
 const SHIELD_R = 27;
-const SHIELD_POP = 0.8; // seconds the shield takes to tear apart when it is hit
+const SHIELD_ACTIVE = 1.5;
+const SHIELD_FADE = 0.38; // visual only, after protection ends
+const defending = (p) => !!p.shieldFx && p.shieldFx.t < SHIELD_ACTIVE;
 
 // Levels 1-5: alien waves. Level 6 is the boss.
 const LEVELS = [
@@ -188,7 +190,7 @@ function makePlayer(idx, name) {
     score: 0,
     slots: START_SHOT_SLOTS, // shot slots, raised by bonus items
     shield: false,
-    shieldPop: null, // the shield tearing apart after a hit
+    shieldFx: null, // timed field and its outward fade
     beamCool: 0,
     beams: 0, // beam cannon shots in stock
     beamFx: null, // { t, x, y } while the beam cannon is firing (y = barrel tip)
@@ -217,7 +219,6 @@ function placePlayer(p) {
     boom: 0, // > 0 while the fighter is blowing up
     boomT: 0,
     glint: 0,
-    grace: 0, // short safety window right after the shield pops
     beamFx: null,
   });
 }
@@ -263,7 +264,7 @@ function startLevel(n) {
   // A fighter that was out of ships comes back for the new level if the stock allows.
   for (const p of players) {
     if (p.out && spareShips(p) > 0) p.out = false;
-    p.shieldPop = null;
+    p.shieldFx = null;
     if (!p.out) placePlayer(p);
   }
 
@@ -600,7 +601,7 @@ function snapshot() {
     g: [G.state, G.level, G.lives, G.overrun ? 1 : 0, G.paused ? 1 : 0, r1(G.shake), r3(G.screenFlash),
       G.banner, G.subBanner, G.menuLock > 0 ? 1 : 0],
     p: players.map((p) => [r1(p.x), r1(p.y), p.dead > 0 ? 1 : 0, r3(Math.max(0, p.boom)), r3(p.inv),
-      r3(p.glint), p.shield ? 1 : 0, p.shieldPop ? [r3(p.shieldPop.t), r1(p.shieldPop.hx), r1(p.shieldPop.hy)] : 0,
+      r3(p.glint), p.shield ? 1 : 0, p.shieldFx ? [r3(p.shieldFx.t), r1(p.shieldFx.hx), r1(p.shieldFx.hy)] : 0,
       p.slots, p.score, p.out ? 1 : 0, p.spawn, p.beams, p.beamFx ? [r3(p.beamFx.t), r1(p.beamFx.x), r1(p.beamFx.y)] : 0, r3(p.beamCool)]),
     a: aliens.map((a) => (a.alive ? (a.hit > 0 ? 'abc' : '012')[a.type] : '.')).join(''),
     f: aliens.length ? [r1(form.x), r1(form.y), r3(form.anim)] : 0,
@@ -677,7 +678,7 @@ function applySnapshot(s0, s1, a) {
     p.inv = q1[4];
     p.glint = q1[5];
     p.shield = !!q1[6];
-    p.shieldPop = q1[7] ? { t: q1[7][0], hx: q1[7][1], hy: q1[7][2] } : null;
+    p.shieldFx = q1[7] ? { t: q1[7][0], hx: q1[7][1], hy: q1[7][2] } : null;
     p.slots = q1[8];
     p.score = q1[9];
     p.out = !!q1[10];
@@ -867,9 +868,9 @@ function updateEffects(dt) {
   }
   popups = popups.filter((p) => p.t < 1.1);
   for (const p of players) {
-    if (p.shieldPop) {
-      p.shieldPop.t += dt;
-      if (p.shieldPop.t >= SHIELD_POP) p.shieldPop = null;
+    if (p.shieldFx) {
+      p.shieldFx.t += dt;
+      if (p.shieldFx.t >= SHIELD_ACTIVE + SHIELD_FADE) p.shieldFx = null;
     }
   }
 }
@@ -1002,7 +1003,6 @@ function updatePlayer(p, dt, canFire) {
     p.y = clamp(p.y + p.in.y * PLAYER_SPEED * 0.7 * dt, yMin, PY_MAX);
   }
   p.inv = Math.max(0, p.inv - dt);
-  p.grace = Math.max(0, p.grace - dt);
   p.cool -= dt;
 
   if (canFire && p.in.beam && p.beams > 0 && p.beamCool <= 0 && !p.beamFx) {
@@ -1362,7 +1362,7 @@ function collide() {
   for (const p of players) {
     if (!hittable(p)) continue;
     for (const s of eShots) {
-      if (shotHits(p, s)) break;
+      if (!s.dead && shotHits(p, s) && !hittable(p)) break;
     }
   }
   eShots = eShots.filter((s) => !s.dead);
@@ -1401,10 +1401,9 @@ function collide() {
 // A projectile meets fighter p: the shield takes it if there is one, else the fighter is
 // lost. Only that shot is used up; the others keep flying. Returns true if it hit.
 function shotHits(p, s) {
-  if (p.grace > 0) return false;
-  if (p.shield && shieldHit(p, s)) {
+  if ((p.shield || defending(p)) && shieldHit(p, s)) {
     s.dead = true;
-    popShield(p, s.x + s.w / 2, s.y + s.h / 2);
+    absorbShot(p, s.x + s.w / 2, s.y + s.h / 2);
     return true;
   }
   if (overlap(s, hitbox(p))) {
@@ -1519,7 +1518,7 @@ function collect(p, it) {
   } else if (it.kind === 'shield') {
     if (!p.shield) {
       p.shield = true;
-      p.shieldPop = null;
+      // A pickup during defense arms the next shield without resetting this one.
       popup(p, 'SHIELD', color);
     } else {
       p.score += 50;
@@ -1560,14 +1559,17 @@ function shieldHit(p, s) {
   return Math.hypot(nx - cx, ny - cy) < SHIELD_R;
 }
 
-// The shield takes the hit and tears apart from the point of impact.
-function popShield(p, hx, hy) {
+// Later impacts spark at the surface without extending the defense window.
+function absorbShot(p, hx, hy) {
   const [cx, cy] = shieldCenter(p);
   const d = Math.hypot(hx - cx, hy - cy) || 1;
   const k = Math.min(1, SHIELD_R / d);
+  if (defending(p)) {
+    explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#81fff0', 7, 100, 0.22);
+    return;
+  }
   p.shield = false;
-  p.grace = 0.35;
-  p.shieldPop = { t: 0, hx: cx + (hx - cx) * k - p.x, hy: cy + (hy - cy) * k - p.y };
+  p.shieldFx = { t: 0, hx: cx + (hx - cx) * k - p.x, hy: cy + (hy - cy) * k - p.y };
   explode(cx + (hx - cx) * k, cy + (hy - cy) * k, '#bfe6ff', 16, 150, 0.5);
   shake(3);
   sfx('shieldBreak');
@@ -1604,7 +1606,7 @@ function killPlayer(p) {
   G.lives = Math.max(0, G.lives - 1);
   // Losing the fighter costs the shield and two of the bonus shot slots.
   p.shield = false;
-  p.shieldPop = null;
+  p.shieldFx = null;
   p.beamFx = null; // a beam that was charging fizzles out; stored beams are kept
   p.slots = Math.max(START_SHOT_SLOTS, p.slots - 2);
   if (spareShips(p) > 0) {
@@ -1829,7 +1831,7 @@ function drawPlayer(p) {
   if (p.dead > 0) return;
   if (p.inv > 0 && Math.floor(p.inv * 12) % 2 === 0) {
     // Blinking after a respawn: the ship flickers, the shield stays steady.
-    if (p.shield) drawShield(p);
+    if (p.shield && !defending(p)) drawShield(p);
     return;
   }
   // Engine flame
@@ -1840,8 +1842,8 @@ function drawPlayer(p) {
   ctx.fillRect(p.x + PW / 2 - 1, p.y + PH - 1, 2, fl * 0.6);
   ctx.drawImage(img, p.x, p.y, PW, PH);
   drawGlint(img, p.x, p.y, PW, PH, (p.glint / 0.09) * 0.55);
-  if (p.shield) drawShield(p);
-  if (p.shieldPop) drawShieldPop(p);
+  if (p.shield && !defending(p)) drawShield(p);
+  if (p.shieldFx) drawShieldField(p);
   if (p.beams > 0 || beamLocked(p)) {
     const charge = beamLocked(p) ? Math.min(1, p.beamFx.t / BEAM_CHARGE) : 0;
     drawCannon(p.x + PW / 2, p.y + RAIL_PIVOT, p.idx, p.beams, charge);
@@ -2013,8 +2015,8 @@ const hash = (n) => {
 };
 
 // One wavy line along the circle from angle a0 to a1. `alphaAt(s)` (s = 0..1 along
-// the arc) sets the brightness of each piece; `wob` adds random jitter (for the rip).
-function waveLine(cx, cy, r, a0, a1, amp, k, phase, alphaAt, width, color, wob = 0, gaps = 0) {
+// the arc) sets the brightness of each piece.
+function waveLine(cx, cy, r, a0, a1, amp, k, phase, alphaAt, width, color) {
   const n = Math.max(6, Math.ceil(Math.abs(a1 - a0) / 0.035));
   let px = 0;
   let py = 0;
@@ -2023,10 +2025,10 @@ function waveLine(cx, cy, r, a0, a1, amp, k, phase, alphaAt, width, color, wob =
   for (let i = 0; i <= n; i++) {
     const s = i / n;
     const a = a0 + (a1 - a0) * s;
-    const rr = r + amp * Math.sin(k * a + phase) + (wob ? rand(-wob, wob) : 0);
+    const rr = r + amp * Math.sin(k * a + phase);
     const x = cx + Math.cos(a) * rr;
     const y = cy + Math.sin(a) * rr;
-    if (i > 0 && !(gaps && Math.random() < gaps)) {
+    if (i > 0) {
       const al = alphaAt(s);
       if (al > 0.01) {
         ctx.globalAlpha = Math.min(1, al);
@@ -2065,44 +2067,58 @@ function drawShield(p) {
   ctx.restore();
 }
 
-// Hit: the waves tear right round the circle from the impact point, flicker violently,
-// swell outwards and fall apart.
-function drawShieldPop(pl) {
+// Two counter-rotating waves ripple over a luminous shell. At expiry they
+// separate radially by a few pixels and thin out, leaving the ship exposed.
+function drawShieldField(pl) {
   const [cx, cy] = shieldCenter(pl);
-  const p = pl.shieldPop.t / SHIELD_POP;
-  const hx = pl.x + pl.shieldPop.hx;
-  const hy = pl.y + pl.shieldPop.hy;
-  const ha = Math.atan2(hy - cy, hx - cx);
-  const spread = Math.PI * Math.min(1, p * 4); // how far round the tear has run
-  const r = SHIELD_R * (1 + 0.3 * p);
-  const fade = (1 - p) ** 1.2;
-  const flicker = () => (Math.random() < 0.4 ? 1 : 0.35);
-  const t = G.time;
+  const { t, hx, hy } = pl.shieldFx;
+  const impact = Math.atan2(pl.y + hy - cy, pl.x + hx - cx);
+  const release = clamp((t - SHIELD_ACTIVE) / SHIELD_FADE, 0, 1);
+  const outward = 1 - (1 - release) ** 2;
+  const fade = 1 - release;
+  const pulse = 0.5 + 0.5 * Math.sin(t * 19);
+  const radius = SHIELD_R + outward * 10;
   ctx.save();
+  ctx.translate(cx, cy);
   ctx.globalCompositeOperation = 'lighter';
-  ctx.lineCap = 'round';
-  for (const dir of [1, -1]) {
-    const a1 = ha + dir * spread;
-    // brighter near the impact point, and where the tear front is
-    const env = (s) => (1 - 0.5 * s) * fade * flicker();
-    const amp = 1.5 + 3 * (1 - p);
-    ctx.lineCap = 'butt';
-    waveLine(cx, cy, r, ha, a1, amp, 8, t * 25, (s) => env(s) * 0.3, 3, '#3fa8ff', 1 * (1 - p), p * 0.7);
-    ctx.lineCap = 'round';
-    waveLine(cx, cy, r, ha, a1, amp * 1.2, 13, -t * 31, env, 1.2, '#e8f8ff', 1.5 * (1 - p), p * 0.8);
-    waveLine(cx, cy, r, ha, a1, amp * 0.7, 21, t * 40, (s) => env(s) * 0.6, 0.8, '#ffffff', 1.2 * (1 - p), p * 0.85);
-  }
-  // Bright splash where the shot landed
-  const fl = Math.max(0, 1 - p * 3);
-  if (fl > 0) {
-    const g = ctx.createRadialGradient(hx, hy, 0, hx, hy, 14);
-    g.addColorStop(0, `rgba(255, 255, 255, ${fl})`);
-    g.addColorStop(1, 'rgba(120, 200, 255, 0)');
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = g;
+  ctx.globalAlpha = (0.32 + pulse * 0.15) * (1 - outward);
+  const rim = ctx.createRadialGradient(0, 0, radius * 0.58, 0, 0, radius + 4);
+  rim.addColorStop(0, 'rgba(0,100,255,0)');
+  rim.addColorStop(0.75, '#128cff');
+  rim.addColorStop(1, 'rgba(0,225,255,0)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(-radius - 4, -radius - 4, 2 * radius + 8, 2 * radius + 8);
+
+  // Stroke each complete wave in one path, including the soft outer glow.
+  for (const dir of [-1, 1]) {
+    const r = radius + dir * (0.6 + outward * 3);
+    const amplitude = (1.7 + pulse) * (1 - outward * 0.75);
     ctx.beginPath();
-    ctx.arc(hx, hy, 14, 0, Math.PI * 2);
-    ctx.fill();
+    for (let i = 0; i < 128; i++) {
+      const a = i * Math.PI / 64;
+      const d = r + amplitude * Math.sin(a * (dir > 0 ? 9 : 13) + dir * t * 24);
+      ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = '#168aff';
+    ctx.globalAlpha = 0.23 * fade;
+    ctx.lineWidth = 4 * fade;
+    ctx.stroke();
+    ctx.strokeStyle = dir > 0 ? '#78ffdc' : '#b5ebff';
+    ctx.globalAlpha = fade * (0.78 + 0.2 * pulse);
+    ctx.lineWidth = (dir > 0 ? 1.6 : 1.1) * fade;
+    ctx.stroke();
+  }
+  // Opposing highlights race away from the first point of contact.
+  ctx.strokeStyle = '#fff';
+  ctx.globalAlpha = fade * (1 - outward);
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  for (const dir of [-1, 1]) {
+    const a = impact + dir * t * 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, a - 0.23, a + 0.23);
+    ctx.stroke();
   }
   ctx.restore();
 }

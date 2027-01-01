@@ -137,3 +137,8 @@
 - Verified charge cap, firing origin, timing and ejection in Chromium solo and local co-op. Two WebRTC tabs confirmed guest cooldown and ejection on both peers.
 - BEAM aligns to the safe right edge with Pause. It shrinks on short landscape screens to stay clear of Fire and Pause even at maximum pulse.
 - Beam pickups reuse the glowing blue charge light. Doubled their share of drops to 20% for Glorps and 24% for the boss, reducing shot-slot drops only. Overall drop frequency is unchanged.
+
+## 2027-01-01 shield defense
+- First projectile contact starts 1.5 seconds of protection. Absorb all touching shots, including simultaneous hits, without extending the timer. Ramming still hurts. A pickup during defense arms the next shield.
+- Counter-rotating sine waves stay bright during defense, then expand about 10 pixels and fade for 0.38 seconds without protection. Co-op snapshots carry the field age and impact point.
+- Chromium solo and local co-op checks passed for clustered hits, pause, snapshot restore, expiry, damage during fade and rearming.
