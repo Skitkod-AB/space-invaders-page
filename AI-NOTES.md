@@ -143,3 +143,4 @@
 - Counter-rotating sine waves stay bright during defense, then expand about 10 pixels and fade for 0.38 seconds without protection. Co-op snapshots carry the field age and impact point.
 - Chromium solo and local co-op checks passed for clustered hits, pause, snapshot restore, expiry, damage during fade and rearming.
 - Shield and pickup share bright green. Active currents use 17 and 23 oscillations per ring, faster phase motion and thinner strokes. Timing and collision rules unchanged.
+- Twin Rail side tips now align with the center nose at y = -6. The beam origin and charge glow follow the shorter rails on both fighters.

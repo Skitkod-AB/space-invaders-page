@@ -90,7 +90,7 @@ const BOSS_DROPS = { shot: 0.44, shield: 0.3, beam: 0.24, life: 0.02 };
 // vertical sine waves that relax, thin out and fade (the same waves, reversed, build up
 // while it charges).
 const MAX_BEAMS = 3;
-const RAIL_TIP = -12;
+const RAIL_TIP = -6;
 const RAIL_PIVOT = 5;
 const BEAM_COOLDOWN = 3;
 const BEAM_CHARGE = 0.2; // thin targeting line and rising shake
@@ -1854,8 +1854,8 @@ function drawPlayer(p) {
 // Twin Rail sits over the fighter's spine. Both rails share a rotating
 // mount so the empty cannon tumbles away as one piece.
 const railBase = new Path2D('M0 -6 L5 -2 6 14 2 21 0 22 -2 21 -6 14 -5 -2 Z');
-const railFin = new Path2D('M2.9 8 L4 -12 5.5 -9 6 9 10 17 5 15 Z');
-const railEdge = new Path2D('M4 -11 L4.9 -8 4.4 10 3.3 12 Z');
+const railFin = new Path2D('M2.9 8 L4 -6 5.5 -3 6 9 10 17 5 15 Z');
+const railEdge = new Path2D('M4 -5 L4.9 -2 4.4 10 3.3 12 Z');
 const railVent = new Path2D('M5 4 L5.9 10 8.5 15.7 6 14 Z');
 
 function drawCannon(x, y, idx, stock, charge, angle = 0) {
